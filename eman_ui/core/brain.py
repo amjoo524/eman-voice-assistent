@@ -10,6 +10,8 @@ class BrainBackend(QObject):
 
     reply_ready = Signal(str)
     error_occurred = Signal(str)
+    first_chunk = Signal()
+    retry_occurred = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 from collections import deque
 from ctypes import wintypes
 from pathlib import Path
@@ -26,6 +27,7 @@ from core.chat_store import ChatStore, detect_language_label
 from core.connectivity import check_internet_async
 from core.elevenlabs_tts import ElevenLabsTTS, is_mock_tts_enabled
 from core.gemini_backend import GeminiBackend, is_mock_brain_enabled
+from core.latency import MessageLatency
 from core.mock_backend import MockBackend
 from core.settings_store import SettingsStore
 from core.state_machine import AssistantMode, AssistantState, StateMachine
@@ -112,6 +114,8 @@ class MainWindow(QMainWindow):
         self._last_speak_reply = False
         self._auto_online_cache = True
         self._auto_fail_count = 0
+        self._latency: MessageLatency | None = None
+        self._last_latency_line = "latency: not measured"
 
         self._auto_probe_timer = QTimer(self)
         self._auto_probe_timer.setInterval(15000)
@@ -280,15 +284,19 @@ class MainWindow(QMainWindow):
         self.brain.reply_ready.connect(self._on_brain_reply)
         self.brain.error_occurred.connect(self._on_brain_error)
         self.brain.request_cancelled.connect(self._on_brain_cancelled)
+        self.brain.first_chunk.connect(self._on_brain_first_chunk)
+        self.brain.retry_occurred.connect(self._on_brain_retry)
 
         # Wire real Voice STT & TTS signals
         self.stt.listening_started.connect(
             lambda: self.state_machine.transition_to(AssistantState.LISTENING, force=True)
         )
+        self.stt.listening_started.connect(self._on_stt_latency_start)
         self.stt.listening_stopped.connect(self._on_stt_stopped)
         self.stt.transcribing_started.connect(
             lambda: self.state_machine.transition_to(AssistantState.THINKING, force=True)
         )
+        self.stt.transcribing_started.connect(self._on_stt_latency_transcribe)
         self.stt.mic_level_changed.connect(self.holo_figure.set_mic_level)
         self.stt.mic_level_changed.connect(self.simple_orb.set_mic_level)
         self.stt.mic_level_changed.connect(self.mini_widget.holo_figure.set_mic_level)
@@ -301,6 +309,7 @@ class MainWindow(QMainWindow):
         self.tts.speaking_started.connect(self._on_tts_started)
         self.tts.speaking_finished.connect(self._on_tts_finished)
         self.tts.audio_level_changed.connect(self.holo_figure.set_audio_level)
+        self.tts.audio_level_changed.connect(self._on_tts_audio_latency)
         self.tts.audio_level_changed.connect(self.simple_orb.set_audio_level)
         self.tts.audio_level_changed.connect(self.mini_widget.holo_figure.set_audio_level)
         self.tts.error_occurred.connect(self._on_tts_error)
@@ -381,9 +390,11 @@ class MainWindow(QMainWindow):
 
     def _run_auto_probe(self) -> None:
         if self.settings_store.mode == AssistantMode.AUTO:
+            logging.getLogger("eman.gemini_backend").info("connectivity check start host=neutral timeout=3.0s")
             check_internet_async(self._on_auto_probe_done, timeout_sec=3.0)
 
     def _on_auto_probe_done(self, reachable: bool) -> None:
+        logging.getLogger("eman.gemini_backend").info("connectivity check done reachable=%s", reachable)
         if reachable:
             self._auto_fail_count = 0
             self._auto_online_cache = True
@@ -423,6 +434,16 @@ class MainWindow(QMainWindow):
         if not clean:
             return
 
+        if from_voice and self._latency is None:
+            self._latency = MessageLatency("voice", self.settings_store.mode.value, "gemini", self.brain._model_name)
+        elif not from_voice:
+            self._latency = MessageLatency("typed", self.settings_store.mode.value, "gemini", self.brain._model_name)
+        if self._latency:
+            self._latency.mark("input")
+            self._latency.mark("stt_done" if from_voice else "input")
+            self.holo_figure.set_latency_line("latency: pending")
+            self._log_particle_fps("message input")
+
         self._speak_timer.stop()
         self._error_timer.stop()
         self._speak_next_reply = speak_reply
@@ -450,6 +471,10 @@ class MainWindow(QMainWindow):
     def _dispatch_user_message(
         self, clean: str, is_online: bool, from_voice: bool
     ) -> None:
+        if self._latency:
+            self._latency.backend = (
+                "offline_stub" if not is_online else "mock" if is_mock_brain_enabled() else "gemini"
+            )
         lang_tag = detect_language_label(clean, fallback=tr_key("lang.name.english"))
         self._pending_online = is_online
         self._pending_lang = lang_tag
@@ -493,10 +518,40 @@ class MainWindow(QMainWindow):
             return
 
         self.state_machine.transition_to(AssistantState.THINKING, force=True)
+        if self._latency:
+            self._latency.mark("brain_sent")
+        self._log_particle_fps("brain request sent")
         self._pending_meta.append((lang_tag, is_online))
         self.chat_panel.set_still_thinking(False)
         self._still_thinking_timer.start()
         self.brain.generate_reply(self.chat_store.recent_context(limit=10), lang_tag)
+
+    def _on_stt_latency_start(self) -> None:
+        if self._latency is None:
+            self._latency = MessageLatency("voice", self.settings_store.mode.value, "gemini", self.brain._model_name)
+
+    def _on_stt_latency_transcribe(self) -> None:
+        if self._latency:
+            self._latency.mark("voice_eos")
+            self._latency.mark("stt_start")
+
+    def _on_brain_first_chunk(self) -> None:
+        if self._latency:
+            self._latency.mark("brain_first")
+
+    def _on_brain_retry(self, reason: str) -> None:
+        if self._latency:
+            self._latency.retries += 1
+        if reason == "fallback":
+            logging.getLogger("eman.gemini_backend").info("latency fallback switch observed")
+
+    def _on_tts_audio_latency(self, _level: float) -> None:
+        if self._latency:
+            self._latency.mark("tts_first")
+
+    def _log_particle_fps(self, reason: str) -> None:
+        fps = self.holo_figure.fps
+        logging.getLogger("eman.gemini_backend").info("particle_fps=%.1f state=%s reason=%s", fps, self.state_machine.state.value, reason)
 
     def _on_cancel_brain(self) -> None:
         self._still_thinking_timer.stop()
@@ -511,6 +566,7 @@ class MainWindow(QMainWindow):
         self.chat_panel.add_message(
             "eman", tr_key("brain.cancelled"), tr_key("lang.name.english"), False
         )
+        self._finish_latency()
         self.state_machine.transition_to(AssistantState.READY, force=True)
 
     def _on_retry_last(self) -> None:
@@ -595,11 +651,16 @@ class MainWindow(QMainWindow):
             self._sync_wake_pause()
 
     def _on_tts_started(self) -> None:
+        if self._latency:
+            self._latency.mark("tts_sent")
         self._post_tts_resume_timer.stop()
         self.stt.set_muted(True)
         self.state_machine.transition_to(AssistantState.SPEAKING, force=True)
 
     def _on_tts_finished(self) -> None:
+        if self._latency:
+            self._latency.mark("tts_done")
+            self._finish_latency()
         self.stt.set_muted(False)
         self.state_machine.transition_to(AssistantState.READY, force=True)
         self._post_tts_resume_timer.start()
@@ -643,6 +704,8 @@ class MainWindow(QMainWindow):
             return
         if self.state_machine.state != AssistantState.READY or self.stt.is_listening:
             return
+        self._latency = MessageLatency("wake", self.settings_store.mode.value, "gemini", self.brain._model_name)
+        self._latency.mark("wake_accepted")
         if simulated:
             play_wake_chime()
         self._wake_count += 1
@@ -656,6 +719,8 @@ class MainWindow(QMainWindow):
             return
         if self.state_machine.state != AssistantState.READY:
             return
+        self._latency = MessageLatency("wake", self.settings_store.mode.value, "gemini", self.brain._model_name)
+        self._latency.mark("wake_accepted")
         self._wake_count += 1
         self.holo_figure.set_wake_debug(self._last_wake_score, self._wake_count)
         self.wake_word.set_paused(True)
@@ -728,8 +793,12 @@ class MainWindow(QMainWindow):
                     clean_reply = outcome.reply
 
         display_text = clean_reply or reply
+        if self._latency:
+            self._latency.mark("brain_done")
         self.chat_store.append("eman", display_text, lang_tag, is_online)
         self.chat_panel.add_message("eman", display_text, lang_tag, is_online)
+        if self._latency:
+            self._latency.mark("reply_rendered")
         should_speak = self._speak_next_reply
         self._speak_next_reply = False
         if self.brain.is_busy:
@@ -742,6 +811,7 @@ class MainWindow(QMainWindow):
                 )
             elif self.tts.speak(display_text, lang_tag):
                 return
+        self._finish_latency()
         self.state_machine.transition_to(AssistantState.SPEAKING, force=True)
         duration_ms = max(1000, min(4000, 900 + len(display_text) * 22))
         self._speak_timer.start(duration_ms)
@@ -754,6 +824,7 @@ class MainWindow(QMainWindow):
         self.chat_panel.add_message(
             "eman", error_msg, tr_key("lang.name.english"), False, is_error=True
         )
+        self._finish_latency()
         if self.brain.is_busy:
             self.state_machine.transition_to(AssistantState.THINKING, force=True)
             return
@@ -775,6 +846,9 @@ class MainWindow(QMainWindow):
             self.mini_widget.set_transcript(text)
 
     def _on_state_changed(self, old: AssistantState, new: AssistantState) -> None:
+        logging.getLogger("eman.gemini_backend").info("state: %s -> %s", old.value, new.value)
+        if new == AssistantState.THINKING:
+            self._log_particle_fps("thinking")
         self.holo_figure.set_state(new)
         self.simple_orb.set_state(new)
         self.status_pill.set_state(new)
@@ -785,6 +859,13 @@ class MainWindow(QMainWindow):
         if old == AssistantState.SPEAKING and new == AssistantState.READY:
             self._post_tts_resume_timer.start()
         self._sync_wake_pause()
+
+    def _finish_latency(self) -> None:
+        if self._latency is None:
+            return
+        self._last_latency_line = self._latency.summary()
+        self.holo_figure.set_latency_line(self._last_latency_line)
+        self._latency = None
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         self._auto_probe_timer.stop()

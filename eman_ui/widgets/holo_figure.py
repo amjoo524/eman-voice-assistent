@@ -62,6 +62,7 @@ class HoloFigureWidget(QWidget):
         self._low_fps_accum = 0.0
         self._wake_score = 0.0
         self._wake_count = 0
+        self._latency_line = "latency: not measured"
 
         # Timing
         self._elapsed = QElapsedTimer()
@@ -119,6 +120,11 @@ class HoloFigureWidget(QWidget):
         """Update last wake score and wake count for the Ctrl+D debug overlay."""
         self._wake_score = float(score)
         self._wake_count = int(count)
+        if self._show_debug:
+            self.update()
+
+    def set_latency_line(self, line: str) -> None:
+        self._latency_line = line
         if self._show_debug:
             self.update()
 
@@ -572,5 +578,8 @@ class HoloFigureWidget(QWidget):
             painter.drawRoundedRect(box, 6, 6)
             painter.setPen(qcolor(Colors.CYAN, 255))
             painter.drawText(box, Qt.AlignmentFlag.AlignCenter, hud_text)
+            latency_box = QRectF(12, 42, max(460.0, self.width() - 24.0), 36)
+            painter.setFont(hud_font(8))
+            painter.drawText(latency_box, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap, self._latency_line)
 
         painter.end()
