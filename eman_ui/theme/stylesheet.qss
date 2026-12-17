@@ -1,0 +1,44 @@
+/* Global QSS theme for Eman — tokens are injected by theme.load_stylesheet() */
+
+QWidget {
+    background-color: transparent;
+    color: @TEXT@;
+    font-family: "Inter", "Segoe UI", "Noto Sans Devanagari", "Noto Nastaliq Urdu", sans-serif;
+    font-size: 15px;
+}
+
+QMainWindow, QWidget#AppRoot {
+    background-color: @BG_DARK@;
+}
+
+QPushButton:focus, QLineEdit:focus, QTextEdit:focus, QRadioButton:focus {
+    outline: 2px solid @CYAN@;
+}
+
+QToolTip {
+    background-color: @SURFACE@;
+    color: @TEXT@;
+    border: 1px solid @CYAN@;
+    padding: 6px 10px;
+    border-radius: 6px;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    width: 6px;
+    margin: 2px;
+}
+
+QScrollBar::handle:vertical {
+    background: @BORDER_DIM@;
+    border-radius: 3px;
+    min-height: 24px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: @CYAN@;
+}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}

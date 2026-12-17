@@ -1,0 +1,12 @@
+{
+  "language": "ru",
+  "auto_detect_language": true,
+  "mode": "Online",
+  "permissions": {
+    "microphone": true,
+    "files": true,
+    "system_control": true,
+    "apps_access": true
+  },
+  "theme": "dark"
+}

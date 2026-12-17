@@ -1,0 +1,6 @@
+.env
+eman_ui/.env
+__pycache__/
+*.pyc
+.venv/
+*.log

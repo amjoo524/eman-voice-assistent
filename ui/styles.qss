@@ -1,0 +1,304 @@
+/*
+Eman — Dark Glassmorphism Desktop UI Theme
+Palette:
+  Deep Background  #0B1021
+  Card Surface     #131C38
+  Elevated Glass   rgba(19, 28, 56, 0.85)
+  Border           #1B264F
+  Cyan Glow        #00F5D4
+  Purple Thinking  #7928CA
+  Emerald Speaking #10B981
+  Soft Red Warning #EF4444
+  Text Primary     #E8EEF7
+  Text Muted       #94A3B8
+*/
+
+QWidget {
+    background: #0B1021;
+    color: #E8EEF7;
+    font-family: "Inter", "Segoe UI", "Segoe UI Variable", sans-serif;
+    font-size: 13px;
+    selection-background-color: #00F5D4;
+    selection-color: #0B1021;
+}
+
+QToolTip {
+    background: #131C38;
+    color: #E8EEF7;
+    border: 1px solid #1B264F;
+    border-radius: 8px;
+    padding: 6px 10px;
+}
+
+/* ------------------------------------------------------------------ Custom ScrollBars */
+QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+    margin: 4px 2px 4px 2px;
+}
+QScrollBar::handle:vertical {
+    background: #1B264F;
+    min-height: 28px;
+    border-radius: 4px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #00F5D4;
+}
+QScrollBar::add-line:vertical,
+QScrollBar::sub-line:vertical,
+QScrollBar::add-page:vertical,
+QScrollBar::sub-page:vertical {
+    background: transparent;
+    height: 0px;
+}
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 8px;
+    margin: 2px 4px 2px 4px;
+}
+QScrollBar::handle:horizontal {
+    background: #1B264F;
+    min-width: 28px;
+    border-radius: 4px;
+}
+QScrollBar::handle:horizontal:hover {
+    background: #00F5D4;
+}
+QScrollBar::add-line:horizontal,
+QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal,
+QScrollBar::sub-page:horizontal {
+    background: transparent;
+    width: 0px;
+}
+
+/* ------------------------------------------------------------------ Main Window */
+QMainWindow#mainWindow {
+    background: transparent;
+}
+
+QWidget#mainShell {
+    background: #0B1021;
+    border: 1px solid #1B264F;
+    border-radius: 18px;
+}
+
+QWidget#titleBar {
+    background: rgba(11, 16, 33, 0.96);
+    border-bottom: 1px solid #1B264F;
+    border-top-left-radius: 18px;
+    border-top-right-radius: 18px;
+}
+
+QLabel#appTitle {
+    color: #E8EEF7;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    background: transparent;
+}
+
+QWidget#sidebar {
+    background: #0E152B;
+    border-right: 1px solid #1B264F;
+    border-bottom-left-radius: 18px;
+    min-width: 230px;
+    max-width: 230px;
+}
+
+QLabel#sidebarLogo {
+    color: #00F5D4;
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    background: transparent;
+}
+
+QLineEdit#historySearch {
+    background: #131C38;
+    border: 1px solid #1B264F;
+    border-radius: 12px;
+    padding: 8px 12px;
+    color: #E8EEF7;
+}
+QLineEdit#historySearch:focus {
+    border-color: #00F5D4;
+}
+
+QListWidget#navList {
+    background: transparent;
+    border: none;
+    outline: none;
+}
+QListWidget#navList::item {
+    color: #94A3B8;
+    padding: 11px 14px;
+    border-radius: 12px;
+    margin: 3px 14px;
+    font-weight: 600;
+}
+QListWidget#navList::item:selected {
+    background: rgba(0, 245, 212, 0.12);
+    color: #00F5D4;
+    border: 1px solid rgba(0, 245, 212, 0.35);
+}
+QListWidget#navList::item:hover:!selected {
+    color: #E8EEF7;
+    background: #131C38;
+}
+
+/* ------------------------------------------------------------------ Conversation */
+QWidget#conversationPanel,
+QWidget#dashboardPage,
+QWidget#settingsPanel,
+QWidget#systemControlPage {
+    background: #0B1021;
+}
+
+QScrollArea {
+    background: transparent;
+    border: none;
+}
+
+QLabel#conversationTitle,
+QLabel#settingsTitle {
+    color: #E8EEF7;
+    font-size: 20px;
+    font-weight: 700;
+    background: transparent;
+}
+
+QLabel#settingsSubtitle {
+    color: #94A3B8;
+    font-size: 12px;
+    background: transparent;
+}
+
+QFrame#inputBar {
+    background: #131C38;
+    border: 1px solid #1B264F;
+    border-radius: 18px;
+}
+
+QTextEdit#messageInput {
+    background: transparent;
+    border: none;
+    color: #E8EEF7;
+    font-size: 13px;
+    padding: 4px 6px;
+}
+
+/* ------------------------------------------------------------------ Settings Cards */
+QWidget#settingsCard,
+QFrame#settingsCard {
+    background: #131C38;
+    border: 1px solid #1B264F;
+    border-radius: 16px;
+}
+
+QLabel#settingsCardHeader {
+    color: #00F5D4;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    background: transparent;
+}
+
+QLabel#settingsFieldLabel {
+    color: #E8EEF7;
+    font-size: 13px;
+    font-weight: 600;
+    background: transparent;
+}
+
+QLabel#settingsFieldHint {
+    color: #94A3B8;
+    font-size: 12px;
+    background: transparent;
+}
+
+QLineEdit, QComboBox {
+    background: #0B1021;
+    border: 1px solid #1B264F;
+    border-radius: 10px;
+    padding: 7px 12px;
+    color: #E8EEF7;
+}
+QLineEdit:focus, QComboBox:focus {
+    border-color: #00F5D4;
+}
+QComboBox::drop-down {
+    border: none;
+    width: 24px;
+}
+QComboBox QAbstractItemView {
+    background: #131C38;
+    border: 1px solid #1B264F;
+    border-radius: 10px;
+    selection-background-color: rgba(0, 245, 212, 0.18);
+    selection-color: #00F5D4;
+    color: #E8EEF7;
+    outline: none;
+}
+
+QRadioButton {
+    color: #E8EEF7;
+    spacing: 8px;
+    background: transparent;
+    padding: 4px 6px;
+}
+QRadioButton::indicator {
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    border: 1px solid #1B264F;
+    background: #0B1021;
+}
+QRadioButton::indicator:checked {
+    border: 4px solid #00F5D4;
+    background: #0B1021;
+}
+
+QSlider::groove:horizontal {
+    background: #1B264F;
+    height: 6px;
+    border-radius: 3px;
+}
+QSlider::handle:horizontal {
+    background: #00F5D4;
+    width: 16px;
+    height: 16px;
+    margin: -5px 0;
+    border-radius: 8px;
+}
+
+/* ------------------------------------------------------------------ Floating Card */
+QWidget#cardContainer {
+    background: rgba(19, 28, 56, 0.94);
+    border: 1px solid #1B264F;
+    border-radius: 22px;
+}
+
+QWidget#offlineBanner {
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    border-radius: 12px;
+}
+
+QMenu {
+    background: #131C38;
+    border: 1px solid #1B264F;
+    border-radius: 12px;
+    padding: 6px;
+    color: #E8EEF7;
+}
+QMenu::item {
+    padding: 8px 16px;
+    border-radius: 8px;
+}
+QMenu::item:selected {
+    background: rgba(0, 245, 212, 0.14);
+    color: #00F5D4;
+}

@@ -1,0 +1,1 @@
+"""Eman UI application package."""
