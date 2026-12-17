@@ -37,15 +37,23 @@ class MessageLatency:
 
     def summary(self) -> str:
         self.mark("done")
-        duration = lambda key: int((self.stages[key] - self.started) * 1000) if key in self.stages else -1
+        def elapsed(key: str) -> str:
+            if key not in self.stages:
+                return "n/a"
+            return str(int((self.stages[key] - self.started) * 1000))
+
+        def span(start: str, end: str) -> str:
+            if start not in self.stages or end not in self.stages:
+                return "n/a"
+            return str(int((self.stages[end] - self.stages[start]) * 1000))
+
         line = (
-            f"latency: input={self.source} stt={duration('stt_done') - duration('stt_start') if 'stt_done' in self.stages and 'stt_start' in self.stages else -1}ms "
-            f"voice_eos={duration('voice_eos')}ms stt_start={duration('stt_start')}ms stt_done={duration('stt_done')}ms "
-            f"brain_first={duration('brain_first')}ms brain_total={duration('brain_done') - duration('brain_sent') if 'brain_done' in self.stages and 'brain_sent' in self.stages else -1}ms "
-            f"reply_rendered={duration('reply_rendered')}ms "
-            f"tts_first={duration('tts_first') - duration('tts_sent') if 'tts_first' in self.stages and 'tts_sent' in self.stages else -1}ms "
-            f"total={duration('done')}ms backend={self.backend} model={self.model} mode={self.mode} retries={self.retries}+sdk_logged_in_log timeouts={self.timeouts} "
-            f"resources_start[{self.start_resources}] resources_end[{self._resources()}]"
+            f"latency: input={self.source} voice_eos={elapsed('voice_eos')}ms "
+            f"stt={span('stt_start', 'stt_done')}ms brain_first={elapsed('brain_first')}ms "
+            f"brain_total={span('brain_sent', 'brain_done')}ms reply={elapsed('reply_rendered')}ms "
+            f"tts_first={span('tts_sent', 'tts_first')}ms total={elapsed('done')}ms "
+            f"backend={self.backend} model={self.model} mode={self.mode} retries_app={self.retries} "
+            f"retries_sdk=see_log timeouts={self.timeouts} start[{self.start_resources}] end[{self._resources()}]"
         )
         self._logger.info(line)
         return line

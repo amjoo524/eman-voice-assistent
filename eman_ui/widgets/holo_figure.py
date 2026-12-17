@@ -578,8 +578,17 @@ class HoloFigureWidget(QWidget):
             painter.drawRoundedRect(box, 6, 6)
             painter.setPen(qcolor(Colors.CYAN, 255))
             painter.drawText(box, Qt.AlignmentFlag.AlignCenter, hud_text)
-            latency_box = QRectF(12, 42, max(460.0, self.width() - 24.0), 36)
-            painter.setFont(hud_font(8))
-            painter.drawText(latency_box, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap, self._latency_line)
+            latency_box = QRectF(12, 42, max(460.0, self.width() - 24.0), 66)
+            painter.setBrush(qcolor(Colors.BG_DARK, 220))
+            painter.setPen(qcolor(Colors.CYAN, 180))
+            painter.drawRoundedRect(latency_box, 6, 6)
+            painter.setFont(hud_font(10))
+            painter.setPen(qcolor(Colors.CYAN, 255))
+            text_box = latency_box.adjusted(8, 5, -8, -5)
+            painter.drawText(
+                text_box,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
+                self._latency_line,
+            )
 
         painter.end()
