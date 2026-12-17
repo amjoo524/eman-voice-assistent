@@ -401,6 +401,8 @@ class MainWindow(QMainWindow):
 
     def _on_language_changed(self, code: str) -> None:
         self.title_bar.set_language_code(code)
+        self.settings_store.set_speech_language(code)
+        self.stt.set_language(code)
 
     def _on_hologram_mode_changed(self, enabled: bool) -> None:
         self._center_stack.setCurrentIndex(0 if enabled else 1)

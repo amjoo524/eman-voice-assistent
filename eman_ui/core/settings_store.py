@@ -46,7 +46,7 @@ class SettingsStore(QObject):
             "mini_widget": {"collapsed": False},
             "voice": {
                 "mic_device": None,
-                "speech_language": "auto",
+                "speech_language": "en",
                 "noise_threshold": 0.015,
                 "hands_free": False,
                 "wake_sensitivity": 0.65,
@@ -211,8 +211,8 @@ class SettingsStore(QObject):
     @property
     def speech_language(self) -> str:
         voice = self._data.get("voice", {})
-        val = voice.get("speech_language", "auto") if isinstance(voice, dict) else "auto"
-        return str(val or "auto")
+        val = voice.get("speech_language", self.language_code) if isinstance(voice, dict) else self.language_code
+        return str(val or self.language_code)
 
     def set_speech_language(self, code: str) -> None:
         voice = self._data.setdefault("voice", {})

@@ -37,8 +37,13 @@ _LANG_TO_WHISPER: dict[str, str | None] = {
     "bft": "ur",
     "scl": "ur",
     "bsk": "ur",
-    "ur-Latn": None,
+    "ur-Latn": "ur",
 }
+
+
+def whisper_language_for(language_code: str | None) -> str | None:
+    """Route the selected UI language to faster-whisper (Roman Urdu uses Urdu)."""
+    return _LANG_TO_WHISPER.get(language_code or "en", "en")
 
 
 def get_shared_whisper_model(model_size: str | None = None) -> object | None:
@@ -116,7 +121,7 @@ class VoiceSTT(QObject):
         self._is_testing = False
         self._muted = False
         self._quiet_on_silence = False
-        self._speech_language: str = "auto"
+        self._speech_language: str = "en"
         self._noise_threshold: float = 0.015
         self._stop_event = threading.Event()
 
@@ -136,7 +141,7 @@ class VoiceSTT(QObject):
         self._hub.set_device(device_index)
 
     def set_language(self, language_code: str) -> None:
-        self._speech_language = language_code or "auto"
+        self._speech_language = language_code or "en"
 
     def set_noise_threshold(self, threshold: float) -> None:
         self._noise_threshold = max(0.004, min(0.08, float(threshold)))
@@ -277,7 +282,7 @@ class VoiceSTT(QObject):
 
         self.transcribing_started.emit()
         audio = normalize_audio(np.concatenate(chunks, axis=0))
-        whisper_lang = _LANG_TO_WHISPER.get(self._speech_language)
+        whisper_lang = whisper_language_for(self._speech_language)
         prompt = "Eman, open, play, volume, weather." if whisper_lang == "en" else None
         try:
             model = self._get_model()
