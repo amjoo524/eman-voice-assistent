@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import time
 from collections import deque
 from ctypes import wintypes
 from pathlib import Path
@@ -116,17 +117,17 @@ class MainWindow(QMainWindow):
         self._auto_fail_count = 0
         self._latency: MessageLatency | None = None
         self._last_latency_line = "latency: not measured"
+        self._thinking_started_at: float | None = None
+        self._brain_request_active = False
+        self._retry_after_cancel = False
 
         self._auto_probe_timer = QTimer(self)
         self._auto_probe_timer.setInterval(15000)
         self._auto_probe_timer.timeout.connect(self._run_auto_probe)
 
-        self._still_thinking_timer = QTimer(self)
-        self._still_thinking_timer.setSingleShot(True)
-        self._still_thinking_timer.setInterval(8000)
-        self._still_thinking_timer.timeout.connect(
-            lambda: self.chat_panel.set_still_thinking(True)
-        )
+        self._thinking_elapsed_timer = QTimer(self)
+        self._thinking_elapsed_timer.setInterval(1000)
+        self._thinking_elapsed_timer.timeout.connect(self._update_thinking_elapsed)
         self._post_tts_resume_timer = QTimer(self)
         self._post_tts_resume_timer.setSingleShot(True)
         self._post_tts_resume_timer.setInterval(500)
@@ -522,9 +523,18 @@ class MainWindow(QMainWindow):
             self._latency.mark("brain_sent")
         self._log_particle_fps("brain request sent")
         self._pending_meta.append((lang_tag, is_online))
-        self.chat_panel.set_still_thinking(False)
-        self._still_thinking_timer.start()
+        self._brain_request_active = True
         self.brain.generate_reply(self.chat_store.recent_context(limit=10), lang_tag)
+
+    def _update_thinking_elapsed(self) -> None:
+        if self._thinking_started_at is None:
+            return
+        seconds = max(0, int(time.monotonic() - self._thinking_started_at))
+        self.chat_panel.set_thinking_elapsed(
+            seconds,
+            active=True,
+            can_recover=self._brain_request_active and seconds >= 30,
+        )
 
     def _on_stt_latency_start(self) -> None:
         if self._latency is None:
@@ -554,23 +564,30 @@ class MainWindow(QMainWindow):
         logging.getLogger("eman.gemini_backend").info("particle_fps=%.1f state=%s reason=%s", fps, self.state_machine.state.value, reason)
 
     def _on_cancel_brain(self) -> None:
-        self._still_thinking_timer.stop()
-        self.chat_panel.set_still_thinking(False)
+        self._retry_after_cancel = False
+        self._brain_request_active = False
         self.brain.cancel_current()
 
     def _on_brain_cancelled(self) -> None:
-        self._still_thinking_timer.stop()
-        self.chat_panel.set_still_thinking(False)
+        self._brain_request_active = False
         if self._pending_meta:
             self._pending_meta.popleft()
-        self.chat_panel.add_message(
-            "eman", tr_key("brain.cancelled"), tr_key("lang.name.english"), False
-        )
+        if not self._retry_after_cancel:
+            self.chat_panel.add_message(
+                "eman", tr_key("brain.cancelled"), tr_key("lang.name.english"), False
+            )
         self._finish_latency()
         self.state_machine.transition_to(AssistantState.READY, force=True)
+        if self._retry_after_cancel:
+            self._retry_after_cancel = False
+            QTimer.singleShot(0, self._on_retry_last)
 
     def _on_retry_last(self) -> None:
         if self._last_user_text:
+            if self.brain.is_busy:
+                self._retry_after_cancel = True
+                self.brain.cancel_current()
+                return
             self._on_user_send(
                 self._last_user_text,
                 speak_reply=self._last_speak_reply,
@@ -775,8 +792,7 @@ class MainWindow(QMainWindow):
             self._on_brain_reply(tr_key("action.cancelled"))
 
     def _on_brain_reply(self, reply: str) -> None:
-        self._still_thinking_timer.stop()
-        self.chat_panel.set_still_thinking(False)
+        self._brain_request_active = False
         if self._pending_meta:
             lang_tag, is_online = self._pending_meta.popleft()
         else:
@@ -817,8 +833,7 @@ class MainWindow(QMainWindow):
         self._speak_timer.start(duration_ms)
 
     def _on_brain_error(self, error_msg: str) -> None:
-        self._still_thinking_timer.stop()
-        self.chat_panel.set_still_thinking(False)
+        self._brain_request_active = False
         if self._pending_meta:
             self._pending_meta.popleft()
         self.chat_panel.add_message(
@@ -848,7 +863,16 @@ class MainWindow(QMainWindow):
     def _on_state_changed(self, old: AssistantState, new: AssistantState) -> None:
         logging.getLogger("eman.gemini_backend").info("state: %s -> %s", old.value, new.value)
         if new == AssistantState.THINKING:
+            if old != AssistantState.THINKING or self._thinking_started_at is None:
+                self._thinking_started_at = time.monotonic()
+                self.chat_panel.set_thinking_elapsed(0, active=True)
+                self._thinking_elapsed_timer.start()
+            self._update_thinking_elapsed()
             self._log_particle_fps("thinking")
+        elif old == AssistantState.THINKING:
+            self._thinking_elapsed_timer.stop()
+            self._thinking_started_at = None
+            self.chat_panel.set_thinking_elapsed(0, active=False)
         self.holo_figure.set_state(new)
         self.simple_orb.set_state(new)
         self.status_pill.set_state(new)
