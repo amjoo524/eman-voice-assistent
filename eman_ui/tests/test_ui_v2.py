@@ -34,6 +34,9 @@ class UiV2WidgetTests(unittest.TestCase):
                 self.assertEqual(pill._label.text(), tr_key(key))
                 self.assertNotEqual(pill._label.text(), key)
                 self.assertEqual(world._status_value.text(), tr_key(key))
+        pill.set_state(AssistantState.READY)
+        pill.set_hands_free(True)
+        self.assertEqual(pill._label.text(), tr_key("status.ready.pill"))
 
     def test_portrait_uses_local_asset_and_updates_state(self) -> None:
         portrait = PortraitWidget(self.assets / "portrait.png")

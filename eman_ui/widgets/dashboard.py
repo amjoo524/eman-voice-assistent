@@ -221,8 +221,6 @@ class StatePill(Pill):
         self._state = state
         key = f"status.{state.value}.pill"
         text = tr_key(key)
-        if state == AssistantState.READY and self._hands_free:
-            text = tr_key("handsfree.say_eman")
         color = {
             AssistantState.READY: Colors.READY,
             AssistantState.LISTENING: Colors.GREEN,
