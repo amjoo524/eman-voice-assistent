@@ -62,6 +62,7 @@ class HoloFigureWidget(QWidget):
         self._low_fps_accum = 0.0
         self._wake_score = 0.0
         self._wake_count = 0
+        self._last_route = "route: brain"
         self._latency_line = "latency: not measured"
 
         # Timing
@@ -125,6 +126,11 @@ class HoloFigureWidget(QWidget):
 
     def set_latency_line(self, line: str) -> None:
         self._latency_line = line
+        if self._show_debug:
+            self.update()
+
+    def set_route_debug(self, route: str) -> None:
+        self._last_route = route
         if self._show_debug:
             self.update()
 
@@ -571,8 +577,9 @@ class HoloFigureWidget(QWidget):
                 state=tr_key(self._state.string_key),
                 wake_score=self._wake_score,
                 wake_count=self._wake_count,
+                route=self._last_route,
             )
-            box = QRectF(12, 12, 460, 28)
+            box = QRectF(12, 12, max(460.0, self.width() - 24.0), 28)
             painter.setBrush(qcolor(Colors.BG_DARK, 210))
             painter.setPen(qcolor(Colors.CYAN, 180))
             painter.drawRoundedRect(box, 6, 6)

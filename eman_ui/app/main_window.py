@@ -466,7 +466,6 @@ class MainWindow(QMainWindow):
                 f"mode=auto probe_cached_online={self._auto_online_cache} "
                 f"fail_count={self._auto_fail_count} chosen_backend=gemini"
             )
-            self._run_auto_probe()
             self._dispatch_user_message(clean, is_online=True, from_voice=from_voice)
 
     def _dispatch_user_message(
@@ -489,6 +488,7 @@ class MainWindow(QMainWindow):
 
         # Check local Windows system actions first
         outcome = self.actions.handle(clean)
+        self.holo_figure.set_route_debug(self.actions.last_route)
         if outcome.handled:
             if outcome.confirm_callback is not None:
                 self._pending_confirm_cb = outcome.confirm_callback
@@ -499,8 +499,11 @@ class MainWindow(QMainWindow):
                 self._on_brain_reply(outcome.reply)
             return
 
+        if self.settings_store.mode == AssistantMode.AUTO:
+            self._run_auto_probe()
+
         if not is_online:
-            self._on_brain_reply(tr_key("brain.offline_reply"))
+            self._on_brain_reply(tr_key("brain.offline_local_reply"))
             return
 
         if is_mock_brain_enabled():

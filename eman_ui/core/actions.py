@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import ctypes
+import datetime as dt
+import difflib
+import json
+import logging
 import os
 import random
 import re
@@ -13,9 +17,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+try:
+    import psutil
+except ImportError:  # pragma: no cover - psutil is an existing dependency
+    psutil = None
+
 from PySide6.QtWidgets import QApplication
 
 from core.settings_store import SettingsStore
+from core.intents import IntentMatch, detect_script_language, match_intent, normalize_text
+from core.reply_templates import reply as command_reply
 from core.strings_en import tr_key
 
 _AUDIO_EXTS = frozenset({".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".wma"})
@@ -81,62 +92,161 @@ def extract_action_tag(text: str) -> tuple[str, str | None, dict[str, str]]:
 class ActionRouter:
     """Matches natural-language system commands and executes them safely on Windows."""
 
-    def __init__(self, store: SettingsStore) -> None:
+    def __init__(self, store: SettingsStore, project_root: Path | None = None) -> None:
         self._store = store
+        self._project_root = project_root or Path(__file__).resolve().parent.parent
+        self._config_path = self._project_root / "config" / "local_commands.json"
+        self._log_path = self._project_root / "logs" / "actions.log"
+        self.config = self._load_config()
+        self.last_route = "route: brain"
+        self._last_message = ""
 
-    def handle(self, text: str) -> ActionOutcome:
-        """Evaluate user text locally; return ActionOutcome(handled=True) if matched."""
-        clean = text.strip()
-        lower = clean.lower()
+    def _load_config(self) -> dict[str, object]:
+        values: dict[str, object] = {
+            "enabled": True, "confidence_threshold": 0.75,
+            "legacy_substring_fallback": False, "allow_real_delete": False,
+            "allow_power_commands": False, "music_dir": "~/Music", "apps": {}, "folders": {},
+        }
+        try:
+            raw = json.loads(self._config_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                values.update(raw)
+        except (OSError, ValueError, TypeError):
+            pass
+        return values
 
-        # 1. Sensitive / destructive actions -> require ConfirmOverlay
-        if any(tok in lower for tok in ("shutdown", "shut down", "restart pc", "reboot")):
-            return self._confirm_power("restart" in lower or "reboot" in lower)
+    def _log_action(self, intent: str, slots: dict[str, str], result: str) -> None:
+        try:
+            self._log_path.parent.mkdir(parents=True, exist_ok=True)
+            record = {"time": dt.datetime.now().astimezone().isoformat(timespec="milliseconds"),
+                      "intent": intent, "slots": slots, "result": result}
+            with self._log_path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError:
+            logging.getLogger("eman.actions").exception("Could not append action log")
 
-        del_match = re.search(r"delete\s+(?:folder|file)?\s*['\"]?([^'\"]+)['\"]?", lower)
-        if del_match:
-            return self._confirm_delete(del_match.group(1).strip())
-
-        # 2. Play song / music from local system
-        if any(
-            kw in lower
-            for kw in ("play a song", "play song", "play music", "gaana", "song play")
-        ) or lower.startswith("play "):
-            query = ""
-            m = re.match(r"play\s+(?:the\s+song\s+|song\s+|music\s+)?(.+)", lower)
-            if m:
-                candidate = m.group(1).strip()
-                if candidate not in ("a song", "song", "music", "something", "koi song", "mere system se"):
-                    query = candidate
-            return self._play_local_song(query)
-
-        # 3. Volume controls
-        if any(kw in lower for kw in ("lower the volume", "volume down", "decrease volume", "awaz kam")):
-            return self._adjust_volume(0xAE, 5, "action.volume.down")
-        if any(kw in lower for kw in ("raise the volume", "volume up", "increase volume", "awaz barha", "awaz tez")):
-            return self._adjust_volume(0xAF, 5, "action.volume.up")
-        if "mute" in lower:
-            return self._adjust_volume(0xAD, 1, "action.volume.mute")
-
-        # 4. Open folders or apps
-        if lower.startswith("open "):
-            target = lower[5:].strip()
-            for key, (label, folder_path) in _FOLDER_MAP.items():
-                if key in target:
-                    return self._open_folder(label, folder_path)
-            for key, (label, cmd) in _APP_MAP.items():
-                if key in target:
-                    return self._open_app(label, cmd)
-
-        # 5. Show today's tasks from local Notes if present
-        if "today's tasks" in lower or "todays tasks" in lower:
+    def _route_intent(self, match: IntentMatch) -> ActionOutcome:
+        name, slots = match.intent, match.slots
+        language = detect_script_language(self._last_message)
+        if name == "volume_down":
+            outcome = self._adjust_volume(0xAE, int(slots.get("steps", "5")), "action.volume.down")
+            outcome = self._localize_volume(outcome, language, "volume_down")
+        elif name == "volume_up":
+            outcome = self._adjust_volume(0xAF, int(slots.get("steps", "5")), "action.volume.up")
+            outcome = self._localize_volume(outcome, language, "volume_up")
+        elif name == "mute_toggle":
+            outcome = self._adjust_volume(0xAD, 1, "action.volume.mute")
+            outcome = self._localize_volume(outcome, language, "mute_toggle")
+        elif name == "play_music":
+            music_dir = str(self.config.get("music_dir", "")).strip()
+            outcome = (ActionOutcome(True, command_reply(language, "music_unset"), is_error=True)
+                       if not music_dir else self._play_local_song(slots.get("query", ""), music_dir=music_dir))
+            if outcome.is_error:
+                if not self._store.get_permission("files"):
+                    key = "permission_files"
+                elif "couldn't find" in outcome.reply.lower():
+                    key = "music_not_found"
+                else:
+                    key = "action_failed"
+                outcome = ActionOutcome(True, command_reply(language, key), is_error=True)
+            elif outcome.reply.startswith("Playing "):
+                outcome = ActionOutcome(True, command_reply(language, "music_playing", name=outcome.reply[8:].rstrip(".")))
+        elif name == "open_app":
+            outcome = self._open_configured_target(self._last_message, language)
+        elif name == "time_now":
+            outcome = ActionOutcome(True, command_reply(language, "time_now", value=dt.datetime.now().strftime("%H:%M")))
+        elif name == "date_today":
+            outcome = ActionOutcome(True, command_reply(language, "date_today", value=dt.date.today().isoformat()))
+        elif name == "system_status":
+            cpu = f"{psutil.cpu_percent(interval=None):.0f}" if psutil is not None else "not measured"
+            memory = f"{psutil.virtual_memory().percent:.0f}" if psutil is not None else "not measured"
+            outcome = ActionOutcome(True, command_reply(language, "system_status", cpu=cpu, memory=memory))
+        elif name == "show_tasks":
             notes = self._store.notes.strip()
             if notes:
-                lines = [ln.strip(" -•") for ln in notes.splitlines() if ln.strip()]
-                preview = "; ".join(lines[:4])
-                return ActionOutcome(True, f"Your saved tasks: {preview}.")
+                lines = [line.strip(" -•") for line in notes.splitlines() if line.strip()]
+                outcome = ActionOutcome(True, command_reply(language, "show_tasks", value="; ".join(lines[:4])))
+            else:
+                outcome = ActionOutcome(True, command_reply(language, "not_found"))
+        elif name == "remember_note":
+            outcome = ActionOutcome(True, command_reply(language, "remember_stub"))
+        elif name == "delete_folder_demo":
+            outcome = self._confirm_delete(self._delete_target(self._last_message))
+            if outcome.is_error and not self._store.get_permission("files"):
+                outcome = ActionOutcome(True, command_reply(language, "permission_files"), is_error=True)
+        elif name == "power_command":
+            outcome = self._confirm_power(slots.get("action") == "restart")
+            if outcome.is_error and not self._store.get_permission("system_control"):
+                outcome = ActionOutcome(True, command_reply(language, "permission_system"), is_error=True)
+        else:
+            outcome = ActionOutcome(False)
+        self._log_action(name, slots, outcome.reply or ("confirmation requested" if outcome.confirm_callback else "handled"))
+        return outcome
 
-        return ActionOutcome(handled=False)
+    @staticmethod
+    def _localize_volume(outcome: ActionOutcome, language: str, key: str) -> ActionOutcome:
+        if outcome.is_error:
+            return ActionOutcome(True, command_reply(language, "permission_system"), is_error=True)
+        if not outcome.reply.startswith("Dry-run:"):
+            return ActionOutcome(True, command_reply(language, key))
+        return outcome
+
+    def _open_configured_target(self, text: str, language: str) -> ActionOutcome:
+        normalized = normalize_text(text)
+        for config_key, map_table, method in (
+            ("apps", _APP_MAP, self._open_app), ("folders", _FOLDER_MAP, self._open_folder),
+        ):
+            aliases = self.config.get(config_key, {})
+            if not isinstance(aliases, dict):
+                continue
+            for key, values in aliases.items():
+                if not isinstance(values, list) or not any(normalize_text(str(alias)) in normalized for alias in values):
+                    continue
+                mapped = map_table.get(str(key).lower())
+                if mapped:
+                    outcome = method(*mapped)
+                    if outcome.is_error:
+                        permission = "permission_apps" if config_key == "apps" else "permission_files"
+                        permission_key = "apps_access" if config_key == "apps" else "files"
+                        if not self._store.get_permission(permission_key):
+                            return ActionOutcome(True, command_reply(language, permission), is_error=True)
+                        return outcome
+                    if outcome.reply.startswith("Dry-run:"):
+                        return outcome
+                    template_key = "app_opened" if config_key == "apps" else "folder_opened"
+                    return ActionOutcome(True, command_reply(language, template_key, name=mapped[0]))
+        return ActionOutcome(True, command_reply(language, "app_unavailable"), is_error=True)
+
+    @staticmethod
+    def _delete_target(text: str) -> str:
+        existing_phrase = re.search(r"delete\s+(?:(?:file|folder)\s+)?[\"']?(.+?)[\"']?$", text.strip().lower())
+        if existing_phrase:
+            return existing_phrase.group(1).strip()
+        parts = normalize_text(text).split()
+        if parts and parts[0] in {"delete", "remove", "erase", "hatao", "mitao", "حذف", "مٹاؤ", "हटाओ", "मिटाओ"}:
+            parts = parts[1:]
+        if parts and parts[0] in {"file", "folder", "فائل", "فولڈر", "फ़ाइल", "फ़ोल्डर"}:
+            parts = parts[1:]
+        return " ".join(parts)
+
+    def handle(self, text: str) -> ActionOutcome:
+        """Route local commands first; unmatched text continues to the selected brain."""
+        self._last_message = text.strip()
+        match = match_intent(self._last_message, self.config)
+        if match is None:
+            self.last_route = "route: brain"
+            return ActionOutcome(handled=False)
+        self.last_route = f"route: intent {match.intent} {match.confidence:.2f}"
+        outcome = self._route_intent(match)
+        if outcome.confirm_callback is not None:
+            callback = outcome.confirm_callback
+            outcome.confirm_callback = lambda cb=callback, matched=match: self._confirmed_action(matched, cb)
+        return outcome
+
+    def _confirmed_action(self, match: IntentMatch, callback: Callable[[], str]) -> str:
+        result = callback()
+        self._log_action(match.intent, match.slots, result)
+        return result
 
     def execute_tag(self, name: str, params: dict[str, str]) -> ActionOutcome:
         """Execute an [[ACTION:...]] emitted by Gemini."""
@@ -144,10 +254,7 @@ class ActionRouter:
             return self._play_local_song(params.get("query", ""))
         if name == "OPEN_APP":
             target = params.get("target", "").lower()
-            for key, (label, cmd) in _APP_MAP.items():
-                if key in target:
-                    return self._open_app(label, cmd)
-            return self._open_app(target or "App", target)
+            return self._open_configured_target(target, detect_script_language(target))
         if name == "OPEN_FOLDER":
             target = params.get("target", "").lower()
             for key, (label, folder_path) in _FOLDER_MAP.items():
@@ -179,15 +286,16 @@ class ActionRouter:
     # Action implementations
     # ------------------------------------------------------------------
 
-    def _play_local_song(self, query: str = "") -> ActionOutcome:
+    def _play_local_song(self, query: str = "", music_dir: str | None = None) -> ActionOutcome:
         if not self._store.get_permission("files"):
             return ActionOutcome(True, tr_key("action.perm.files"), is_error=True)
+        if os.environ.get("EMAN_ACTIONS_DRY_RUN") == "1":
+            return ActionOutcome(True, "Dry-run: play local music.")
 
-        search_dirs = [
-            Path.home() / "Music",
-            Path.home() / "Downloads",
-            Path.home() / "Desktop",
-        ]
+        search_dirs = [Path(music_dir).expanduser()] if music_dir else []
+        for folder in (Path.home() / "Music", Path.home() / "Downloads", Path.home() / "Desktop"):
+            if folder not in search_dirs:
+                search_dirs.append(folder)
         tracks: list[Path] = []
         for folder in search_dirs:
             if folder.exists():
@@ -207,6 +315,20 @@ class ActionRouter:
                 if clean_q in track.stem.lower():
                     chosen = track
                     break
+            if chosen is None:
+                fuzzy_names = {normalize_text(track.stem): track for track in tracks}
+                try:
+                    fuzzy_cutoff = max(0.0, min(1.0, float(self.config.get("confidence_threshold", 0.75))))
+                except (TypeError, ValueError):
+                    fuzzy_cutoff = 0.75
+                close = difflib.get_close_matches(
+                    normalize_text(clean_q),
+                    list(fuzzy_names),
+                    n=1,
+                    cutoff=fuzzy_cutoff,
+                )
+                if close:
+                    chosen = fuzzy_names[close[0]]
         if chosen is None:
             chosen = random.choice(tracks)
 
@@ -219,6 +341,8 @@ class ActionRouter:
     def _adjust_volume(self, vk_code: int, steps: int, msg_key: str) -> ActionOutcome:
         if not self._store.get_permission("system_control"):
             return ActionOutcome(True, tr_key("action.perm.system"), is_error=True)
+        if os.environ.get("EMAN_ACTIONS_DRY_RUN") == "1":
+            return ActionOutcome(True, "Dry-run: volume command.")
         try:
             user32 = ctypes.windll.user32
             for _ in range(steps):
@@ -231,6 +355,8 @@ class ActionRouter:
     def _open_folder(self, label: str, folder_path: Path) -> ActionOutcome:
         if not self._store.get_permission("files"):
             return ActionOutcome(True, tr_key("action.perm.files"), is_error=True)
+        if os.environ.get("EMAN_ACTIONS_DRY_RUN") == "1":
+            return ActionOutcome(True, f"Dry-run: open folder {label}.")
         if not folder_path.exists():
             return ActionOutcome(True, tr_key("action.app.failed", name=label), is_error=True)
         try:
@@ -242,6 +368,8 @@ class ActionRouter:
     def _open_app(self, label: str, cmd: str) -> ActionOutcome:
         if not self._store.get_permission("apps_access"):
             return ActionOutcome(True, tr_key("action.perm.apps"), is_error=True)
+        if os.environ.get("EMAN_ACTIONS_DRY_RUN") == "1":
+            return ActionOutcome(True, f"Dry-run: open app {label}.")
         if not cmd:
             return ActionOutcome(True, tr_key("action.app.failed", name=label), is_error=True)
         try:
@@ -300,6 +428,17 @@ class ActionRouter:
             return ActionOutcome(True, tr_key("action.perm.system"), is_error=True)
         label = "Restart computer" if is_restart else "Shut down computer"
         flag = "/r" if is_restart else "/s"
+        language = detect_script_language(getattr(self, "_last_message", ""))
+        if not bool(self.config.get("allow_power_commands", False)):
+            return ActionOutcome(
+                handled=True, confirm_label=label,
+                confirm_callback=lambda: command_reply(language, "demo"),
+            )
+        if os.environ.get("EMAN_ACTIONS_DRY_RUN") == "1":
+            return ActionOutcome(
+                handled=True, confirm_label=label,
+                confirm_callback=lambda: f"Dry-run: power command {flag}.",
+            )
         return ActionOutcome(
             handled=True,
             confirm_label=label,
@@ -310,6 +449,17 @@ class ActionRouter:
         if not self._store.get_permission("files"):
             return ActionOutcome(True, tr_key("action.perm.files"), is_error=True)
         label = f"Delete '{raw_target}'"
+        language = detect_script_language(getattr(self, "_last_message", ""))
+        if not bool(self.config.get("allow_real_delete", False)):
+            return ActionOutcome(
+                handled=True, confirm_label=label,
+                confirm_callback=lambda: command_reply(language, "demo"),
+            )
+        if os.environ.get("EMAN_ACTIONS_DRY_RUN") == "1":
+            return ActionOutcome(
+                handled=True, confirm_label=label,
+                confirm_callback=lambda: f"Dry-run: delete {raw_target}.",
+            )
         return ActionOutcome(
             handled=True,
             confirm_label=label,

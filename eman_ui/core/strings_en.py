@@ -144,11 +144,12 @@ STRINGS_EN: dict[str, str] = {
     "mini.default_transcript": "Play a song",
 
     # Debug HUD
-    "debug.hud": "FPS: {fps:.1f}  |  Particles: {count}  |  State: {state}  |  Wake: {wake_score:.2f} (#{wake_count})",
+    "debug.hud": "FPS: {fps:.1f}  |  Particles: {count}  |  State: {state}  |  Wake: {wake_score:.2f} (#{wake_count})  |  {route}",
 
     # Brain & connectivity
     "brain.no_key": "Gemini key not found. Add it to the .env file.",
     "brain.offline_reply": "Offline mode has no local brain yet. Switch to Online or Auto.",
+    "brain.offline_local_reply": "Offline mode: I can run computer commands and answer from your notes. Try: lower the volume, open Notepad, or ask about your notes.",
     "brain.err.rate_limit_minute": "Too many requests this minute. Please wait a moment.",
     "brain.err.rate_limit_daily": "Daily free limit reached for this model. Try again after the reset, or switch model in .env.",
     "brain.err.free_tier_unavailable": "This model is not available on the free tier.",
