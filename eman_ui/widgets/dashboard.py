@@ -386,6 +386,15 @@ class PortraitWidget(QWidget):
         self._phase = (self._phase + 1) % Metrics.PORTRAIT_ANIMATION_PERIOD
         self.update()
 
+    def _dot_position(self, index: int, x: float, y: float) -> QPoint:
+        cycle = self._phase / Metrics.PORTRAIT_ANIMATION_PERIOD * math.tau
+        offset_x = math.sin(cycle + index * 0.71) * Metrics.PORTRAIT_DRIFT_PX
+        offset_y = math.cos(cycle * 0.73 + index * 1.13) * Metrics.PORTRAIT_DRIFT_PX
+        return QPoint(
+            round(x * self.width() + offset_x),
+            round(y * self.height() + offset_y),
+        )
+
     def paintEvent(self, event: object) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -420,13 +429,29 @@ class PortraitWidget(QWidget):
                 )
             painter.setPen(Qt.PenStyle.NoPen)
             for index, (x, y, radius) in enumerate(self._dots):
-                twinkle = ((index * Metrics.PORTRAIT_TWINKLE_STEP + self._phase) % Metrics.PORTRAIT_TWINKLE_PERIOD) == 0
-                if not twinkle and index % Metrics.PORTRAIT_DOT_DRAW_SKIP:
+                twinkle_phase = (
+                    index * Metrics.PORTRAIT_TWINKLE_STEP + self._phase
+                ) % Metrics.PORTRAIT_TWINKLE_PERIOD
+                shimmer = (math.sin(twinkle_phase / Metrics.PORTRAIT_TWINKLE_PERIOD * math.tau) + 1) / 2
+                if index % Metrics.PORTRAIT_DOT_DRAW_SKIP and shimmer < Metrics.PORTRAIT_TWINKLE_THRESHOLD:
                     continue
+                point = self._dot_position(index, x, y)
                 dot_color = QColor(color)
-                dot_color.setAlpha(min(Metrics.PORTRAIT_DOT_ALPHA_MAX, alpha))
+                dot_alpha = min(
+                    Metrics.PORTRAIT_DOT_ALPHA_MAX,
+                    round(alpha * (Metrics.PORTRAIT_SHIMMER_BASE + shimmer * Metrics.PORTRAIT_SHIMMER_RANGE)),
+                )
+                dot_color.setAlpha(round(dot_alpha * Metrics.PORTRAIT_GLOW_ALPHA))
                 painter.setBrush(dot_color)
-                painter.drawEllipse(QPoint(round(x * self.width()), round(y * self.height())), radius, radius)
+                glow = radius + Metrics.PORTRAIT_GLOW_OUTER
+                painter.drawEllipse(point, glow, glow)
+                dot_color.setAlpha(round(dot_alpha * Metrics.PORTRAIT_MID_ALPHA))
+                painter.setBrush(dot_color)
+                mid = radius + Metrics.PORTRAIT_GLOW_INNER
+                painter.drawEllipse(point, mid, mid)
+                dot_color.setAlpha(dot_alpha)
+                painter.setBrush(dot_color)
+                painter.drawEllipse(point, radius, radius)
         painter.end()
 
 
