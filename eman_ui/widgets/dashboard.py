@@ -386,14 +386,58 @@ class PortraitWidget(QWidget):
         self._phase = (self._phase + 1) % Metrics.PORTRAIT_ANIMATION_PERIOD
         self.update()
 
-    def _dot_position(self, index: int, x: float, y: float) -> QPoint:
-        cycle = self._phase / Metrics.PORTRAIT_ANIMATION_PERIOD * math.tau
-        offset_x = math.sin(cycle + index * 0.71) * Metrics.PORTRAIT_DRIFT_PX
-        offset_y = math.cos(cycle * 0.73 + index * 1.13) * Metrics.PORTRAIT_DRIFT_PX
-        return QPoint(
-            round(x * self.width() + offset_x),
-            round(y * self.height() + offset_y),
-        )
+    def _paint_hologram(self, painter: QPainter) -> None:
+        if self._reduced or self._source.isNull():
+            return
+        color = {
+            AssistantState.READY: Colors.CYAN,
+            AssistantState.LISTENING: Colors.GREEN,
+            AssistantState.THINKING: Colors.PURPLE,
+            AssistantState.SPEAKING: Colors.CYAN,
+            AssistantState.ERROR: Colors.RED,
+        }[self._state]
+        alpha = Metrics.PORTRAIT_HOLO_TINT_ALPHA
+        if self._state in (AssistantState.LISTENING, AssistantState.THINKING, AssistantState.SPEAKING):
+            alpha += Metrics.PORTRAIT_HOLO_ACTIVE_ALPHA
+        if self._state == AssistantState.SPEAKING:
+            alpha += round(self._audio_level * Metrics.PORTRAIT_HOLO_ACTIVE_ALPHA)
+        if self._state == AssistantState.THINKING:
+            pulse = (math.sin(self._phase / Metrics.PORTRAIT_ANIMATION_PERIOD * math.tau) + 1) / 2
+            start, end = QColor(Colors.PURPLE), QColor(Colors.CYAN)
+            color = QColor(
+                round(start.red() + (end.red() - start.red()) * pulse),
+                round(start.green() + (end.green() - start.green()) * pulse),
+                round(start.blue() + (end.blue() - start.blue()) * pulse),
+            )
+
+        painter.fillRect(self.rect(), qcolor(color, alpha))
+        painter.setPen(QPen(
+            qcolor(Colors.BG_DARK, Metrics.PORTRAIT_HOLO_SCANLINE_ALPHA),
+            Metrics.PORTRAIT_HOLO_SCANLINE_WIDTH,
+        ))
+        for y in range(0, self.height(), Metrics.PORTRAIT_HOLO_SCANLINE_STEP):
+            painter.drawLine(0, y, self.width(), y)
+
+        scan_y = round(self._phase / Metrics.PORTRAIT_ANIMATION_PERIOD * self.height())
+        half_band = Metrics.PORTRAIT_HOLO_BAND_HEIGHT // 2
+        band = QLinearGradient(0, scan_y - half_band, 0, scan_y + half_band)
+        band.setColorAt(0.0, qcolor(color, 0))
+        band.setColorAt(0.5, qcolor(color, Metrics.PORTRAIT_HOLO_BEAM_ALPHA))
+        band.setColorAt(1.0, qcolor(color, 0))
+        painter.fillRect(QRectF(0, scan_y - half_band, self.width(), half_band * 2), band)
+
+        if self._phase % Metrics.PORTRAIT_HOLO_GLITCH_PERIOD < Metrics.PORTRAIT_HOLO_GLITCH_DURATION:
+            glitch_y = (self._phase * 7) % max(1, self.height() - Metrics.PORTRAIT_HOLO_GLITCH_DURATION)
+            strip = QRectF(0, glitch_y, self.width(), Metrics.PORTRAIT_HOLO_GLITCH_DURATION)
+            painter.save()
+            painter.setClipRect(strip)
+            painter.setOpacity(Metrics.PORTRAIT_HOLO_GLITCH_OPACITY)
+            painter.drawImage(
+                QRectF(Metrics.PORTRAIT_HOLO_GLITCH_OFFSET, glitch_y, self.width(), strip.height()),
+                self._scaled_cache,
+                strip,
+            )
+            painter.restore()
 
     def paintEvent(self, event: object) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -404,54 +448,7 @@ class PortraitWidget(QWidget):
                 painter.drawPixmap(0, 0, self._fallback_cache)
         elif not self._scaled_cache.isNull():
             painter.drawImage(self.rect(), self._scaled_cache)
-        state_color = {
-            AssistantState.READY: Colors.READY,
-            AssistantState.LISTENING: Colors.GREEN,
-            AssistantState.THINKING: Colors.PURPLE,
-            AssistantState.SPEAKING: Colors.CYAN,
-            AssistantState.ERROR: Colors.RED,
-        }[self._state]
-        if not self._reduced:
-            phase = self._phase / Metrics.PORTRAIT_ANIMATION_PERIOD
-            pulse = (math.sin(phase * math.tau) + 1.0) / 2.0
-            alpha = Metrics.PORTRAIT_DOT_ALPHA_MIN + round(pulse * Metrics.PORTRAIT_DOT_ALPHA_RANGE)
-            if self._state == AssistantState.LISTENING:
-                alpha = min(Metrics.PORTRAIT_DOT_ALPHA_MAX, alpha + Metrics.PORTRAIT_LISTENING_ALPHA)
-            if self._state == AssistantState.SPEAKING:
-                alpha = min(Metrics.PORTRAIT_DOT_ALPHA_MAX, alpha + round(self._audio_level * Metrics.PORTRAIT_AUDIO_ALPHA))
-            color = QColor(state_color)
-            if self._state == AssistantState.THINKING:
-                start, end = QColor(Colors.PURPLE), QColor(Colors.CYAN)
-                color = QColor(
-                    round(start.red() + (end.red() - start.red()) * pulse),
-                    round(start.green() + (end.green() - start.green()) * pulse),
-                    round(start.blue() + (end.blue() - start.blue()) * pulse),
-                )
-            painter.setPen(Qt.PenStyle.NoPen)
-            for index, (x, y, radius) in enumerate(self._dots):
-                twinkle_phase = (
-                    index * Metrics.PORTRAIT_TWINKLE_STEP + self._phase
-                ) % Metrics.PORTRAIT_TWINKLE_PERIOD
-                shimmer = (math.sin(twinkle_phase / Metrics.PORTRAIT_TWINKLE_PERIOD * math.tau) + 1) / 2
-                if index % Metrics.PORTRAIT_DOT_DRAW_SKIP and shimmer < Metrics.PORTRAIT_TWINKLE_THRESHOLD:
-                    continue
-                point = self._dot_position(index, x, y)
-                dot_color = QColor(color)
-                dot_alpha = min(
-                    Metrics.PORTRAIT_DOT_ALPHA_MAX,
-                    round(alpha * (Metrics.PORTRAIT_SHIMMER_BASE + shimmer * Metrics.PORTRAIT_SHIMMER_RANGE)),
-                )
-                dot_color.setAlpha(round(dot_alpha * Metrics.PORTRAIT_GLOW_ALPHA))
-                painter.setBrush(dot_color)
-                glow = radius + Metrics.PORTRAIT_GLOW_OUTER
-                painter.drawEllipse(point, glow, glow)
-                dot_color.setAlpha(round(dot_alpha * Metrics.PORTRAIT_MID_ALPHA))
-                painter.setBrush(dot_color)
-                mid = radius + Metrics.PORTRAIT_GLOW_INNER
-                painter.drawEllipse(point, mid, mid)
-                dot_color.setAlpha(dot_alpha)
-                painter.setBrush(dot_color)
-                painter.drawEllipse(point, radius, radius)
+        self._paint_hologram(painter)
         painter.end()
 
 
