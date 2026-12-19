@@ -60,6 +60,8 @@ class _WorkerSignals(QObject):
     finished = Signal(str)
     failed = Signal(str)
     cancelled = Signal()
+    first_chunk = Signal()
+    retry = Signal(str)
 
 
 class _GeminiWorker(QRunnable):
@@ -152,6 +154,7 @@ class _GeminiWorker(QRunnable):
                         model_name,
                         t_first_byte - t_start,
                     )
+                    self.signals.first_chunk.emit()
                 parts.append(chunk_text)
 
         t_end = time.monotonic()
@@ -242,6 +245,7 @@ class _GeminiWorker(QRunnable):
                         "req=#%d connection error; retrying once in 2.0s",
                         self._request_id,
                     )
+                    self.signals.retry.emit("connection")
                     if self._cancel_event.wait(2.0):
                         self.signals.cancelled.emit()
                         return
@@ -259,6 +263,7 @@ class _GeminiWorker(QRunnable):
                         self._model_name,
                         self._fallback_model,
                     )
+                    self.signals.retry.emit("fallback")
                     try:
                         fb_reply, fb_blocked = self._run_with_timeout(
                             self._fallback_model, contents, prompt_chars
@@ -449,6 +454,16 @@ class GeminiBackend(BrainBackend):
 
     request_cancelled = Signal()
 
+    class _SafeSdkRetryFilter(logging.Filter):
+        """Keep SDK retry events while discarding transport details that could contain secrets."""
+        def filter(self, record: logging.LogRecord) -> bool:
+            if record.levelno < logging.INFO:
+                return False
+            record.msg = "Gemini SDK automatic retry/backoff event"
+            record.args = ()
+            record.exc_info = None
+            return True
+
     def __init__(self, project_root: Path, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._project_root = project_root
@@ -460,7 +475,7 @@ class GeminiBackend(BrainBackend):
         self._request_counter = 0
 
         self._logger.info(
-            "Startup configured GEMINI_MODEL=%s fallback=%s read_timeout=%.1fs mock_brain=%s",
+            "Startup configured GEMINI_MODEL=%s fallback=%s read_timeout=%.1fs mock_brain=%s sdk_default_retry_attempts=5",
             self._model_name,
             self._fallback_model or "none",
             self._read_timeout_sec,
@@ -489,6 +504,20 @@ class GeminiBackend(BrainBackend):
                 logger.addHandler(handler)
             except OSError:
                 pass
+        try:
+            import google.genai._api_client as sdk_api_client
+
+            sdk_logger = sdk_api_client.logger
+            sdk_logger.setLevel(logging.INFO)
+            sdk_logger.propagate = False
+            if not any(getattr(handler, "_eman_safe_retry", False) for handler in sdk_logger.handlers):
+                sdk_handler = logging.FileHandler(log_path, encoding="utf-8")
+                sdk_handler.setFormatter(logging.Formatter("%(asctime)s [SDK] %(message)s"))
+                sdk_handler.addFilter(GeminiBackend._SafeSdkRetryFilter())
+                sdk_handler._eman_safe_retry = True  # type: ignore[attr-defined]
+                sdk_logger.addHandler(sdk_handler)
+        except (ImportError, AttributeError, OSError):
+            logger.info("Gemini SDK retry events unavailable for this SDK build")
         return logger
 
     @property
@@ -580,6 +609,8 @@ class GeminiBackend(BrainBackend):
         worker.signals.cancelled.connect(
             lambda w=worker: self._on_worker_done(w, cancelled=True)
         )
+        worker.signals.first_chunk.connect(self.first_chunk.emit)
+        worker.signals.retry.connect(self.retry_occurred.emit)
         QThreadPool.globalInstance().start(worker)
 
     def _on_worker_done(

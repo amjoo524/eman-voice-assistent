@@ -1,0 +1,29 @@
+{
+  "language": "en",
+  "auto_detect_language": true,
+  "mode": "offline",
+  "hologram_mode": true,
+  "notes": "",
+  "permissions": {
+    "microphone": false,
+    "files": false,
+    "system_control": false,
+    "apps_access": false
+  },
+  "main_window": {},
+  "mini_widget": {
+    "collapsed": false
+  },
+  "voice": {
+    "mic_device": null,
+    "speech_language": "en",
+    "noise_threshold": 0.015,
+    "hands_free": false,
+    "wake_sensitivity": 0.65,
+    "hands_free_muted": false,
+    "voice_replies": null,
+    "tts_volume": 0.85,
+    "voice_id_en": "",
+    "voice_id_ur": ""
+  }
+}

@@ -4,3 +4,14 @@ __pycache__/
 *.pyc
 .venv/
 *.log
+tts_usage.json
+settings.json
+chat_history.json
+logs/
+knowledge/private/
+knowledge/remembered.md
+tests/audio/
+eman_ui/logs/
+eman_ui/knowledge/private/
+eman_ui/knowledge/remembered.md
+eman_ui/tests/audio/

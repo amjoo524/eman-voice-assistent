@@ -1,0 +1,33 @@
+{
+  "enabled": true,
+  "confidence_threshold": 0.75,
+  "legacy_substring_fallback": false,
+  "allow_real_delete": false,
+  "allow_power_commands": false,
+  "music_dir": "~/Music",
+  "apps": {
+    "notepad": ["notepad", "notes", "نوٹ پیڈ", "نوٹ بک", "नोटपैड", "नोटबुक"],
+    "calculator": ["calculator", "calc", "حساب", "کیلکولیٹر", "कैलकुलेटर"],
+    "paint": ["paint", "mspaint", "پینٹ", "पेंट"],
+    "explorer": ["explorer", "file explorer", "فائل ایکسپلورر", "فائل مینیجر", "फ़ाइल एक्सप्लोरर", "फ़ाइल मैनेजर"],
+    "chrome": ["chrome", "google chrome"],
+    "edge": ["edge", "microsoft edge"],
+    "cmd": ["cmd", "command prompt"],
+    "terminal": ["terminal", "windows terminal"],
+    "vscode": ["vscode", "vs code", "visual studio code"],
+    "settings": ["settings", "windows settings"],
+    "taskmgr": ["taskmgr", "task manager"],
+    "spotify": ["spotify"]
+  },
+  "folders": {
+    "music": ["music", "موسیقی", "گانے", "संगीत"],
+    "downloads": ["downloads", "ڈاؤن لوڈز", "डाउनलोड"],
+    "documents": ["documents", "docs", "دستاویزات", "दस्तावेज़"],
+    "desktop": ["desktop", "ڈیسک ٹاپ", "डेस्कटॉप"],
+    "pictures": ["pictures", "تصاویر", "तस्वीरें"]
+  },
+  "system_terms": {
+    "small": ["little", "a little", "thora", "thoda", "ذرا", "تھوڑا", "थोड़ा"],
+    "large": ["a lot", "lot", "bohat", "bahut", "بہت", "बहुत"]
+  }
+}

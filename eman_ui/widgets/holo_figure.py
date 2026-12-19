@@ -62,6 +62,8 @@ class HoloFigureWidget(QWidget):
         self._low_fps_accum = 0.0
         self._wake_score = 0.0
         self._wake_count = 0
+        self._last_route = "route: brain"
+        self._latency_line = "latency: not measured"
 
         # Timing
         self._elapsed = QElapsedTimer()
@@ -119,6 +121,16 @@ class HoloFigureWidget(QWidget):
         """Update last wake score and wake count for the Ctrl+D debug overlay."""
         self._wake_score = float(score)
         self._wake_count = int(count)
+        if self._show_debug:
+            self.update()
+
+    def set_latency_line(self, line: str) -> None:
+        self._latency_line = line
+        if self._show_debug:
+            self.update()
+
+    def set_route_debug(self, route: str) -> None:
+        self._last_route = route
         if self._show_debug:
             self.update()
 
@@ -565,12 +577,25 @@ class HoloFigureWidget(QWidget):
                 state=tr_key(self._state.string_key),
                 wake_score=self._wake_score,
                 wake_count=self._wake_count,
+                route=self._last_route,
             )
-            box = QRectF(12, 12, 460, 28)
+            box = QRectF(12, 12, max(460.0, self.width() - 24.0), 28)
             painter.setBrush(qcolor(Colors.BG_DARK, 210))
             painter.setPen(qcolor(Colors.CYAN, 180))
             painter.drawRoundedRect(box, 6, 6)
             painter.setPen(qcolor(Colors.CYAN, 255))
             painter.drawText(box, Qt.AlignmentFlag.AlignCenter, hud_text)
+            latency_box = QRectF(12, 42, max(460.0, self.width() - 24.0), 66)
+            painter.setBrush(qcolor(Colors.BG_DARK, 220))
+            painter.setPen(qcolor(Colors.CYAN, 180))
+            painter.drawRoundedRect(latency_box, 6, 6)
+            painter.setFont(hud_font(10))
+            painter.setPen(qcolor(Colors.CYAN, 255))
+            text_box = latency_box.adjusted(8, 5, -8, -5)
+            painter.drawText(
+                text_box,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap,
+                self._latency_line,
+            )
 
         painter.end()
