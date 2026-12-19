@@ -45,7 +45,7 @@ Voice: `AudioInputHub` shared input stream → `VoiceSTT` callback/capture worke
 
 ## Language and connectivity mode
 
-Configured language code is stored by `SettingsStore.language_code`, selected in the title/settings UI and passed to STT as the speech language. Chat message language is also heuristically detected from the text; that label is passed to Gemini and TTS. Mode is persisted as AUTO/ONLINE/OFFLINE. ONLINE dispatches Gemini, OFFLINE currently returns the localized “no local brain” response, AUTO probes neutral hosts and attempts Gemini on every message regardless of cached connectivity. Mode chip displays configured mode plus effective connectivity.
+Configured language code is stored by `SettingsStore.language_code`, selected in the title/settings UI and passed to STT as the speech language. Chat message language is also heuristically detected from the text; that label is passed to Gemini and TTS. Mode is persisted as AUTO/ONLINE/OFFLINE. The local `ActionRouter` handles confident supported commands before the brain path in every mode. ONLINE sends unmatched messages to Gemini; OFFLINE returns a localized offline hint for unmatched messages. AUTO sends unmatched messages to Gemini and refreshes connectivity asynchronously. The mode chip displays configured mode plus effective connectivity.
 
 ## Voice pipeline
 
