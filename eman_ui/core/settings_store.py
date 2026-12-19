@@ -62,24 +62,31 @@ class SettingsStore(QObject):
         """Load settings from JSON, falling back safely to defaults on error."""
         defaults = self._defaults()
         if not self._path.exists():
-            self._data = defaults
+            example_path = Path(__file__).resolve().parent.parent / "settings.example.json"
+            try:
+                raw = json.loads(example_path.read_text(encoding="utf-8"))
+                self._data = self._merge_settings(defaults, raw)
+                self.save()
+            except (OSError, ValueError, TypeError):
+                self._data = defaults
             return
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                self._data = defaults
-                return
-            merged = defaults.copy()
-            merged.update({k: v for k, v in raw.items() if k in defaults})
-            if isinstance(raw.get("permissions"), dict):
-                perms = defaults["permissions"].copy()
-                perms.update(
-                    {k: bool(v) for k, v in raw["permissions"].items() if k in perms}
-                )
-                merged["permissions"] = perms
-            self._data = merged
+            self._data = self._merge_settings(defaults, raw)
         except (OSError, ValueError, TypeError):
             self._data = defaults
+
+    @staticmethod
+    def _merge_settings(defaults: dict[str, Any], raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            return defaults
+        merged = defaults.copy()
+        merged.update({k: v for k, v in raw.items() if k in defaults})
+        if isinstance(raw.get("permissions"), dict):
+            perms = defaults["permissions"].copy()
+            perms.update({k: bool(v) for k, v in raw["permissions"].items() if k in perms})
+            merged["permissions"] = perms
+        return merged
 
     def save(self) -> None:
         """Persist current settings to JSON."""
