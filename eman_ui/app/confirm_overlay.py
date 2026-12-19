@@ -22,7 +22,7 @@ class _ConfirmCard(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedSize(460, 244)
+        self.setFixedSize(Metrics.CONFIRM_WIDTH, Metrics.CONFIRM_HEIGHT)
 
     def paintEvent(self, event: object) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -57,20 +57,23 @@ class ConfirmOverlay(QWidget):
         outer.addWidget(self._card)
 
         layout = QVBoxLayout(self._card)
-        layout.setContentsMargins(28, 22, 28, 24)
-        layout.setSpacing(14)
+        layout.setContentsMargins(
+            Metrics.CONFIRM_PADDING_X, Metrics.CONFIRM_PADDING_TOP,
+            Metrics.CONFIRM_PADDING_X, Metrics.CONFIRM_PADDING_BOTTOM,
+        )
+        layout.setSpacing(Metrics.CONFIRM_LAYOUT_GAP)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         # Red warning triangle
         warn_lbl = QLabel(self._card)
         warn_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        warn_lbl.setPixmap(svg_pixmap("warning", Colors.RED, size=40, stroke_width=2.0))
+        warn_lbl.setPixmap(svg_pixmap("warning", Colors.RED, size=Metrics.CONFIRM_WARNING_ICON_PX, stroke_width=2.0))
         layout.addWidget(warn_lbl)
 
         # Title
         title = QLabel(tr_key("confirm.title"), self._card)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setFont(app_font(18, QFont.Weight.DemiBold))
+        title.setFont(app_font(Metrics.DIALOG_TITLE_PX, QFont.Weight.DemiBold))
         title.setStyleSheet(f"color: {Colors.TEXT};")
         layout.addWidget(title)
 
@@ -84,7 +87,7 @@ class ConfirmOverlay(QWidget):
         action_row.addWidget(folder_ico)
 
         self._action_lbl = QLabel(tr_key("confirm.default_action"), self._card)
-        self._action_lbl.setFont(app_font(15))
+        self._action_lbl.setFont(app_font(Metrics.SETTINGS_TEXT_PX))
         self._action_lbl.setStyleSheet(f"color: {Colors.TEXT};")
         action_row.addWidget(self._action_lbl)
         layout.addLayout(action_row)
@@ -93,29 +96,29 @@ class ConfirmOverlay(QWidget):
 
         # Buttons: Yes, do it (red) and No, cancel (outlined, default focus)
         btn_row = QHBoxLayout()
-        btn_row.setSpacing(16)
+        btn_row.setSpacing(Metrics.CONFIRM_BUTTON_GAP)
         btn_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self._yes_btn = QPushButton(tr_key("confirm.yes"), self._card)
-        self._yes_btn.setFixedSize(148, 42)
+        self._yes_btn.setFixedSize(Metrics.CONFIRM_BUTTON_WIDTH, Metrics.CONFIRM_BUTTON_HEIGHT)
         self._yes_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._yes_btn.setFont(app_font(15, QFont.Weight.DemiBold))
+        self._yes_btn.setFont(app_font(Metrics.SETTINGS_TEXT_PX, QFont.Weight.DemiBold))
         self._yes_btn.setStyleSheet(
             f"QPushButton {{"
-            f"  background-color: rgba(239, 68, 68, 0.25);"
+            f"  background-color: {Colors.RED_WASH};"
             f"  color: {Colors.TEXT};"
             f"  border: 1.5px solid {Colors.RED};"
             f"  border-radius: 8px;"
             f"}}"
-            f"QPushButton:hover {{ background-color: rgba(239, 68, 68, 0.45); }}"
+            f"QPushButton:hover {{ background-color: {Colors.RED_HIGHLIGHT}; }}"
             f"QPushButton:focus {{ border: 2px solid {Colors.TEXT}; }}"
         )
         self._yes_btn.clicked.connect(self._on_confirm)
 
         self._no_btn = QPushButton(tr_key("confirm.no"), self._card)
-        self._no_btn.setFixedSize(148, 42)
+        self._no_btn.setFixedSize(Metrics.CONFIRM_BUTTON_WIDTH, Metrics.CONFIRM_BUTTON_HEIGHT)
         self._no_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._no_btn.setFont(app_font(15, QFont.Weight.DemiBold))
+        self._no_btn.setFont(app_font(Metrics.SETTINGS_TEXT_PX, QFont.Weight.DemiBold))
         self._no_btn.setDefault(True)
         self._no_btn.setStyleSheet(
             f"QPushButton {{"

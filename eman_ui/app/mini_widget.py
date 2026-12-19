@@ -36,7 +36,7 @@ class _DockedOrb(QWidget):
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedSize(56, 56)
+        self.setFixedSize(Metrics.MINI_DOCK_SIZE, Metrics.MINI_DOCK_SIZE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._drag_origin: QPoint | None = None
         self._moved = False
@@ -117,7 +117,7 @@ class FloatingMiniWidget(QWidget):
         top_bar.addStretch(1)
 
         min_btn = QPushButton(self)
-        min_btn.setFixedSize(26, 26)
+        min_btn.setFixedSize(Metrics.MINI_CONTROL_SIZE, Metrics.MINI_CONTROL_SIZE)
         min_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         min_btn.setIcon(svg_icon("minimize", Colors.ICE_BLUE, size=15))
         min_btn.setIconSize(QSize(15, 15))
@@ -126,7 +126,7 @@ class FloatingMiniWidget(QWidget):
         top_bar.addWidget(min_btn)
 
         close_btn = QPushButton(self)
-        close_btn.setFixedSize(26, 26)
+        close_btn.setFixedSize(Metrics.MINI_CONTROL_SIZE, Metrics.MINI_CONTROL_SIZE)
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.setIcon(svg_icon("close", Colors.ICE_BLUE, size=15))
         close_btn.setIconSize(QSize(15, 15))
@@ -145,7 +145,7 @@ class FloatingMiniWidget(QWidget):
             compact=True,
             parent=self,
         )
-        self.holo_figure.setFixedSize(124, 118)
+        self.holo_figure.setFixedSize(Metrics.MINI_HOLO_WIDTH, Metrics.MINI_HOLO_HEIGHT)
         mid.addWidget(self.holo_figure)
 
         info_col = QVBoxLayout()
@@ -159,14 +159,14 @@ class FloatingMiniWidget(QWidget):
         state_row.addWidget(self._wave_lbl)
 
         self._state_lbl = QLabel(tr_key("status.listening"), self)
-        self._state_lbl.setFont(app_font(17, QFont.Weight.DemiBold))
+        self._state_lbl.setFont(app_font(Metrics.BODY_PX, QFont.Weight.DemiBold))
         self._state_lbl.setStyleSheet(f"color: {Colors.GREEN};")
         state_row.addWidget(self._state_lbl)
         state_row.addStretch(1)
         info_col.addLayout(state_row)
 
         self._transcript_lbl = QLabel(tr_key("mini.default_transcript"), self)
-        self._transcript_lbl.setFont(app_font(15))
+        self._transcript_lbl.setFont(app_font(Metrics.SETTINGS_TEXT_PX))
         self._transcript_lbl.setWordWrap(True)
         self._transcript_lbl.setStyleSheet(f"color: {Colors.TEXT};")
         info_col.addWidget(self._transcript_lbl)
@@ -180,14 +180,14 @@ class FloatingMiniWidget(QWidget):
         btn_row.setSpacing(10)
 
         open_btn = QPushButton(tr_key("mini.open_full"), self)
-        open_btn.setFixedHeight(36)
+        open_btn.setFixedHeight(Metrics.MINI_ACTION_HEIGHT)
         open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        open_btn.setFont(app_font(13, QFont.Weight.DemiBold))
+        open_btn.setFont(app_font(Metrics.SETTINGS_CONTROL_PX, QFont.Weight.DemiBold))
         open_btn.setStyleSheet(
             f"QPushButton {{"
             f"  background-color: {Colors.SURFACE_ALT};"
             f"  color: {Colors.TEXT};"
-            f"  border: 1px solid rgba(34, 211, 238, 0.55);"
+            f"  border: {Metrics.PANEL_BORDER}px solid {Colors.CYAN_EDGE};"
             f"  border-radius: 8px;"
             f"  padding: 0 12px;"
             f"}}"
@@ -196,9 +196,9 @@ class FloatingMiniWidget(QWidget):
         open_btn.clicked.connect(self._on_open_full)
 
         quit_btn = QPushButton(tr_key("mini.close"), self)
-        quit_btn.setFixedHeight(36)
+        quit_btn.setFixedHeight(Metrics.MINI_ACTION_HEIGHT)
         quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        quit_btn.setFont(app_font(13, QFont.Weight.DemiBold))
+        quit_btn.setFont(app_font(Metrics.SETTINGS_CONTROL_PX, QFont.Weight.DemiBold))
         quit_btn.setStyleSheet(
             f"QPushButton {{"
             f"  background-color: {Colors.BG_DARK};"

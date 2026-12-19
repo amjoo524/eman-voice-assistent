@@ -157,6 +157,8 @@ class _HoverIconButton(QPushButton):
             painter.setPen(QPen(qcolor(Colors.BORDER_DIM, 160), 1.0))
         painter.drawEllipse(rect)
         painter.end()
+
+
         super().paintEvent(event)
 
 
@@ -852,3 +854,7 @@ class ChatPanel(QWidget):
         painter.setPen(QPen(qcolor(Colors.CYAN, 200), 1.5))
         painter.drawPath(path)
         painter.end()
+
+
+# Preserve the established import path and API while using the v2 terminal-style view.
+from widgets.terminal_chat_panel import TerminalChatPanel as ChatPanel

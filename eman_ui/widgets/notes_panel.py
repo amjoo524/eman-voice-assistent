@@ -6,7 +6,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QTextEdit, QVBoxLayout, QWidget
 
 from core.strings_en import tr_key
-from theme.theme import Colors, app_font
+from theme.theme import Colors, Metrics, app_font
 
 
 class NotesPanel(QWidget):
@@ -20,7 +20,7 @@ class NotesPanel(QWidget):
         layout.setContentsMargins(14, 14, 14, 14)
 
         self._editor = QTextEdit(self)
-        self._editor.setFont(app_font(15))
+        self._editor.setFont(app_font(Metrics.SETTINGS_TEXT_PX))
         self._editor.setPlaceholderText(tr_key("notes.placeholder"))
         self._editor.setStyleSheet(
             f"QTextEdit {{"

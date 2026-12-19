@@ -7,6 +7,15 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 _SVG_PATHS: dict[str, str] = {
+    "sparkle": (
+        '<path d="M12 2l1.9 7.1L21 11l-7.1 1.9L12 20l-1.9-7.1L3 11l7.1-1.9L12 2z"/>'
+        '<path d="M19 15l.9 3.1L23 19l-3.1.9L19 23l-.9-3.1L15 19l3.1-.9L19 15z"/>'
+    ),
+    "chevron_right": '<path d="m9 18 6-6-6-6"/>',
+    "code": '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6m6-16-4 20"/>',
+    "chart": (
+        '<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>'
+    ),
     "waveform": (
         '<path d="M2 12h3l2-6 3 12 3-9 2 6 2-3h5"/>'
     ),

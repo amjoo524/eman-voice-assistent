@@ -3,6 +3,7 @@
   "auto_detect_language": true,
   "mode": "offline",
   "hologram_mode": true,
+  "center_display": "portrait",
   "notes": "",
   "permissions": {
     "microphone": false,

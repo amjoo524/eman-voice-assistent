@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QWidget
 
 from core.state_machine import AssistantState
 from core.strings_en import tr_key
-from theme.theme import Colors, hud_font, qcolor
+from theme.theme import Colors, Metrics, hud_font, qcolor
 
 
 class HoloFigureWidget(QWidget):
@@ -569,7 +569,7 @@ class HoloFigureWidget(QWidget):
 
         # Hidden debug overlay (Ctrl+D)
         if self._show_debug:
-            painter.setFont(hud_font(12))
+            painter.setFont(hud_font(Metrics.FIGURE_HUD_PX))
             hud_text = tr_key(
                 "debug.hud",
                 fps=self._fps,
@@ -589,7 +589,7 @@ class HoloFigureWidget(QWidget):
             painter.setBrush(qcolor(Colors.BG_DARK, 220))
             painter.setPen(qcolor(Colors.CYAN, 180))
             painter.drawRoundedRect(latency_box, 6, 6)
-            painter.setFont(hud_font(10))
+            painter.setFont(hud_font(Metrics.FIGURE_META_PX))
             painter.setPen(qcolor(Colors.CYAN, 255))
             text_box = latency_box.adjusted(8, 5, -8, -5)
             painter.drawText(

@@ -19,6 +19,7 @@ class SettingsStore(QObject):
     auto_detect_changed = Signal(bool)
     mode_changed = Signal(object)  # AssistantMode
     hologram_mode_changed = Signal(bool)
+    center_display_changed = Signal(str)
     permission_changed = Signal(str, bool)
     voice_settings_changed = Signal()
 
@@ -35,6 +36,7 @@ class SettingsStore(QObject):
             "auto_detect_language": True,
             "mode": AssistantMode.OFFLINE.value,
             "hologram_mode": True,
+            "center_display": "portrait",
             "notes": "",
             "permissions": {
                 "microphone": False,
@@ -168,6 +170,19 @@ class SettingsStore(QObject):
         self._data["hologram_mode"] = enabled
         self.save()
         self.hologram_mode_changed.emit(enabled)
+
+    @property
+    def center_display(self) -> str:
+        value = str(self._data.get("center_display", "portrait"))
+        return value if value in {"portrait", "particles"} else "portrait"
+
+    def set_center_display(self, value: str) -> None:
+        value = value if value in {"portrait", "particles"} else "portrait"
+        if value == self.center_display:
+            return
+        self._data["center_display"] = value
+        self.save()
+        self.center_display_changed.emit(value)
 
     def get_permission(self, key: str) -> bool:
         perms = self._data.get("permissions", {})

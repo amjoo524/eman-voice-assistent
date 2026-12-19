@@ -33,7 +33,7 @@ class _SettingsCard(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedSize(720, 620)
+        self.setFixedSize(Metrics.SETTINGS_CARD_WIDTH, Metrics.SETTINGS_CARD_HEIGHT)
 
     def paintEvent(self, event: object) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -55,6 +55,8 @@ class SettingsPanel(QWidget):
     closed = Signal()
     mic_test_toggled = Signal(bool)
     voice_test_requested = Signal()
+    reset_assistant_requested = Signal()
+    floating_requested = Signal()
 
     def __init__(
         self,
@@ -89,19 +91,19 @@ class SettingsPanel(QWidget):
         header.addWidget(gear_lbl)
 
         title = QLabel(tr_key("settings.title"), self._card)
-        title.setFont(app_font(20, QFont.Weight.DemiBold))
+        title.setFont(app_font(Metrics.DIALOG_TITLE_PX, QFont.Weight.DemiBold))
         title.setStyleSheet(f"color: {Colors.CYAN};")
         header.addWidget(title)
         header.addStretch(1)
 
         self._close_btn = QPushButton(self._card)
-        self._close_btn.setFixedSize(32, 32)
+        self._close_btn.setFixedSize(Metrics.SETTINGS_CLOSE_BUTTON_SIZE, Metrics.SETTINGS_CLOSE_BUTTON_SIZE)
         self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._close_btn.setIcon(svg_icon("close", Colors.CYAN, size=18))
         self._close_btn.setIconSize(QSize(18, 18))
         self._close_btn.setStyleSheet(
             f"QPushButton {{ border: none; border-radius: 6px; background: transparent; }}"
-            f"QPushButton:hover {{ background-color: rgba(34, 211, 238, 0.16); }}"
+            f"QPushButton:hover {{ background-color: {Colors.CYAN_WASH}; }}"
         )
         self._close_btn.clicked.connect(self.close_panel)
         header.addWidget(self._close_btn)
@@ -109,7 +111,7 @@ class SettingsPanel(QWidget):
 
         # Divider under header
         h_div = QWidget(self._card)
-        h_div.setFixedHeight(1)
+        h_div.setFixedHeight(Metrics.SETTINGS_DIVIDER_SIZE)
         h_div.setStyleSheet(f"background-color: {Colors.BORDER_DIM};")
         card_layout.addWidget(h_div)
 
@@ -122,7 +124,7 @@ class SettingsPanel(QWidget):
         left_col.setSpacing(10)
 
         lang_hdr = QLabel(tr_key("settings.language"), self._card)
-        lang_hdr.setFont(app_font(16, QFont.Weight.DemiBold))
+        lang_hdr.setFont(app_font(Metrics.SETTINGS_TEXT_PX, QFont.Weight.DemiBold))
         lang_hdr.setStyleSheet(f"color: {Colors.CYAN};")
         left_col.addWidget(lang_hdr)
 
@@ -137,7 +139,7 @@ class SettingsPanel(QWidget):
         )
         for lang in LANGUAGES:
             rb = QRadioButton(lang.native_label, self._card)
-            rb.setFont(app_font(15))
+            rb.setFont(app_font(Metrics.SETTINGS_TEXT_PX))
             rb.setCursor(Qt.CursorShape.PointingHandCursor)
             rb.setStyleSheet(radio_qss)
             rb.toggled.connect(
@@ -156,14 +158,14 @@ class SettingsPanel(QWidget):
         auto_row.addWidget(self._auto_detect_toggle)
 
         auto_lbl = QLabel(tr_key("settings.auto_detect"), self._card)
-        auto_lbl.setFont(app_font(14))
+        auto_lbl.setFont(app_font(Metrics.SETTINGS_SUBHEADING_PX))
         auto_lbl.setStyleSheet(f"color: {Colors.TEXT};")
         auto_row.addWidget(auto_lbl, stretch=1)
         left_col.addLayout(auto_row)
 
         # Voice section (Microphone, Speech language, Level meter, Test button)
         voice_hdr = QLabel(tr_key("settings.voice"), self._card)
-        voice_hdr.setFont(app_font(15, QFont.Weight.DemiBold))
+        voice_hdr.setFont(app_font(Metrics.SETTINGS_TEXT_PX, QFont.Weight.DemiBold))
         voice_hdr.setStyleSheet(f"color: {Colors.CYAN}; margin-top: 6px;")
         left_col.addWidget(voice_hdr)
 
@@ -172,18 +174,18 @@ class SettingsPanel(QWidget):
             f"border: 1px solid {Colors.BORDER_DIM}; border-radius: 6px; padding: 4px 8px; }}"
             f"QComboBox:hover {{ border: 1px solid {Colors.CYAN}; }}"
             f"QComboBox QAbstractItemView {{ background-color: {Colors.SURFACE}; color: {Colors.TEXT}; "
-            f"selection-background-color: rgba(34, 211, 238, 0.25); }}"
+            f"selection-background-color: {Colors.CYAN_SELECTION}; }}"
         )
 
         self._mic_combo = QComboBox(self._card)
-        self._mic_combo.setFont(app_font(13))
+        self._mic_combo.setFont(app_font(Metrics.SETTINGS_CONTROL_PX))
         self._mic_combo.setStyleSheet(combo_qss)
         self._populate_mics()
         self._mic_combo.currentIndexChanged.connect(self._on_mic_selected)
         left_col.addWidget(self._mic_combo)
 
         self._speech_lang_combo = QComboBox(self._card)
-        self._speech_lang_combo.setFont(app_font(13))
+        self._speech_lang_combo.setFont(app_font(Metrics.SETTINGS_CONTROL_PX))
         self._speech_lang_combo.setStyleSheet(combo_qss)
         self._speech_lang_combo.addItem(
             f"{tr_key('settings.voice.speech_lang')}: {tr_key('settings.voice.speech_lang.auto')}",
@@ -203,7 +205,7 @@ class SettingsPanel(QWidget):
         self._mic_level.setRange(0, 100)
         self._mic_level.setValue(0)
         self._mic_level.setTextVisible(False)
-        self._mic_level.setFixedHeight(10)
+        self._mic_level.setFixedHeight(Metrics.SETTINGS_METER_HEIGHT)
         self._mic_level.setStyleSheet(
             f"QProgressBar {{ background-color: {Colors.BG_DARK}; border: 1px solid {Colors.BORDER_DIM}; border-radius: 5px; }}"
             f"QProgressBar::chunk {{ background-color: {Colors.CYAN}; border-radius: 4px; }}"
@@ -212,13 +214,13 @@ class SettingsPanel(QWidget):
 
         self._test_mic_btn = QPushButton(tr_key("settings.voice.test_mic"), self._card)
         self._test_mic_btn.setCheckable(True)
-        self._test_mic_btn.setFixedHeight(28)
+        self._test_mic_btn.setFixedHeight(Metrics.SETTINGS_TEST_BUTTON_HEIGHT)
         self._test_mic_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._test_mic_btn.setFont(app_font(12))
+        self._test_mic_btn.setFont(app_font(Metrics.META_PX))
         self._test_mic_btn.setStyleSheet(
             f"QPushButton {{ background-color: {Colors.BG_DARK}; color: {Colors.TEXT}; "
             f"border: 1px solid {Colors.CYAN}; border-radius: 6px; padding: 0 10px; }}"
-            f"QPushButton:checked {{ background-color: rgba(34, 211, 238, 0.25); color: {Colors.CYAN}; }}"
+            f"QPushButton:checked {{ background-color: {Colors.CYAN_SELECTION}; color: {Colors.CYAN}; }}"
         )
         self._test_mic_btn.toggled.connect(self._on_test_toggled)
         test_row.addWidget(self._test_mic_btn)
@@ -230,15 +232,28 @@ class SettingsPanel(QWidget):
         self._hf_toggle.toggled_changed.connect(self._on_hands_free_toggled)
         hf_row.addWidget(self._hf_toggle)
         hf_lbl = QLabel(tr_key("settings.voice.hands_free"), self._card)
-        hf_lbl.setFont(app_font(13))
+        hf_lbl.setFont(app_font(Metrics.SETTINGS_CONTROL_PX))
         hf_lbl.setStyleSheet(f"color: {Colors.TEXT};")
         hf_row.addWidget(hf_lbl, stretch=1)
+        self._hf_mute_btn = QPushButton(self._card)
+        self._hf_mute_btn.setCheckable(True)
+        self._hf_mute_btn.setChecked(self._store.hands_free_muted)
+        self._hf_mute_btn.setEnabled(self._store.hands_free)
+        self._hf_mute_btn.setToolTip(tr_key("settings.voice.hands_free_mute"))
+        self._hf_mute_btn.setIcon(svg_icon("mic", Colors.CYAN, size=Metrics.SETTINGS_ICON_PX))
+        self._hf_mute_btn.setStyleSheet(
+            f"QPushButton {{ color: {Colors.CYAN}; background: {Colors.SURFACE}; "
+            f"border: {Metrics.PANEL_BORDER}px solid {Colors.CYAN}; border-radius: {Metrics.CONTROL_RADIUS}px; }}"
+            f"QPushButton:checked {{ color: {Colors.AMBER}; border-color: {Colors.AMBER}; }}"
+        )
+        self._hf_mute_btn.toggled.connect(self._store.set_hands_free_muted)
+        hf_row.addWidget(self._hf_mute_btn)
         left_col.addLayout(hf_row)
 
         sens_row = QHBoxLayout()
         sens_row.setSpacing(8)
         sens_lbl = QLabel(tr_key("settings.voice.sensitivity"), self._card)
-        sens_lbl.setFont(app_font(12))
+        sens_lbl.setFont(app_font(Metrics.META_PX))
         sens_lbl.setStyleSheet(f"color: {Colors.MUTED};")
         sens_row.addWidget(sens_lbl)
         self._sens_slider = QSlider(Qt.Orientation.Horizontal, self._card)
@@ -250,7 +265,7 @@ class SettingsPanel(QWidget):
 
         self._consent_lbl = QLabel(tr_key("settings.voice.consent"), self._card)
         self._consent_lbl.setWordWrap(True)
-        self._consent_lbl.setFont(app_font(11))
+        self._consent_lbl.setFont(app_font(Metrics.SETTINGS_FINE_PX))
         self._consent_lbl.setStyleSheet(f"color: {Colors.MUTED};")
         self._consent_lbl.setVisible(self._store.hands_free)
         left_col.addWidget(self._consent_lbl)
@@ -259,7 +274,7 @@ class SettingsPanel(QWidget):
 
         # Vertical divider
         v_div = QWidget(self._card)
-        v_div.setFixedWidth(1)
+        v_div.setFixedWidth(Metrics.SETTINGS_DIVIDER_SIZE)
         v_div.setStyleSheet(f"background-color: {Colors.BORDER_DIM};")
         cols.addWidget(v_div)
 
@@ -268,7 +283,7 @@ class SettingsPanel(QWidget):
         right_col.setSpacing(12)
 
         mode_hdr = QLabel(tr_key("settings.mode"), self._card)
-        mode_hdr.setFont(app_font(16, QFont.Weight.DemiBold))
+        mode_hdr.setFont(app_font(Metrics.SETTINGS_TEXT_PX, QFont.Weight.DemiBold))
         mode_hdr.setStyleSheet(f"color: {Colors.CYAN};")
         right_col.addWidget(mode_hdr)
 
@@ -276,10 +291,37 @@ class SettingsPanel(QWidget):
         self._mode_seg.mode_selected.connect(self._store.set_mode)
         right_col.addWidget(self._mode_seg)
 
+        appearance_hdr = QLabel(tr_key("settings.center_display"), self._card)
+        appearance_hdr.setFont(app_font(Metrics.SETTINGS_HEADING_PX, QFont.Weight.DemiBold))
+        appearance_hdr.setStyleSheet(f"color: {Colors.CYAN};")
+        right_col.addWidget(appearance_hdr)
+
+        self._center_display_combo = QComboBox(self._card)
+        self._center_display_combo.setFont(app_font(Metrics.SMALL_PX))
+        self._center_display_combo.setStyleSheet(combo_qss)
+        self._center_display_combo.addItem(tr_key("settings.center_portrait"), "portrait")
+        self._center_display_combo.addItem(tr_key("settings.center_particles"), "particles")
+        self._center_display_combo.setCurrentIndex(self._center_display_combo.findData(self._store.center_display))
+        self._center_display_combo.currentIndexChanged.connect(
+            lambda index: self._store.set_center_display(str(self._center_display_combo.itemData(index) or "portrait"))
+        )
+        right_col.addWidget(self._center_display_combo)
+
+        self._view_mode_combo = QComboBox(self._card)
+        self._view_mode_combo.setFont(app_font(Metrics.SMALL_PX))
+        self._view_mode_combo.setStyleSheet(combo_qss)
+        self._view_mode_combo.addItem(tr_key("titlebar.view.hologram"), True)
+        self._view_mode_combo.addItem(tr_key("titlebar.view.simple"), False)
+        self._view_mode_combo.setCurrentIndex(self._view_mode_combo.findData(self._store.hologram_mode))
+        self._view_mode_combo.currentIndexChanged.connect(
+            lambda index: self._store.set_hologram_mode(bool(self._view_mode_combo.itemData(index)))
+        )
+        right_col.addWidget(self._view_mode_combo)
+
         right_col.addSpacing(4)
 
         perm_hdr = QLabel(tr_key("settings.permissions"), self._card)
-        perm_hdr.setFont(app_font(16, QFont.Weight.DemiBold))
+        perm_hdr.setFont(app_font(Metrics.SETTINGS_TEXT_PX, QFont.Weight.DemiBold))
         perm_hdr.setStyleSheet(f"color: {Colors.CYAN};")
         right_col.addWidget(perm_hdr)
 
@@ -301,10 +343,10 @@ class SettingsPanel(QWidget):
             txt_col = QVBoxLayout()
             txt_col.setSpacing(1)
             t_lbl = QLabel(tr_key(title_k), self._card)
-            t_lbl.setFont(app_font(14, QFont.Weight.Medium))
+            t_lbl.setFont(app_font(Metrics.SETTINGS_SUBHEADING_PX, QFont.Weight.Medium))
             t_lbl.setStyleSheet(f"color: {Colors.TEXT};")
             s_lbl = QLabel(tr_key(sub_k), self._card)
-            s_lbl.setFont(app_font(12))
+            s_lbl.setFont(app_font(Metrics.META_PX))
             s_lbl.setStyleSheet(f"color: {Colors.MUTED};")
             txt_col.addWidget(t_lbl)
             txt_col.addWidget(s_lbl)
@@ -326,18 +368,18 @@ class SettingsPanel(QWidget):
         self._voice_replies_toggle.toggled_changed.connect(self._store.set_voice_replies)
         tts_row.addWidget(self._voice_replies_toggle)
         vr_lbl = QLabel(tr_key("settings.voice.replies"), self._card)
-        vr_lbl.setFont(app_font(13))
+        vr_lbl.setFont(app_font(Metrics.SETTINGS_CONTROL_PX))
         vr_lbl.setStyleSheet(f"color: {Colors.TEXT};")
         tts_row.addWidget(vr_lbl, stretch=1)
 
         self._test_voice_btn = QPushButton(tr_key("settings.voice.test_voice"), self._card)
-        self._test_voice_btn.setFixedHeight(28)
+        self._test_voice_btn.setFixedHeight(Metrics.SETTINGS_TEST_BUTTON_HEIGHT)
         self._test_voice_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._test_voice_btn.setFont(app_font(12))
+        self._test_voice_btn.setFont(app_font(Metrics.META_PX))
         self._test_voice_btn.setStyleSheet(
             f"QPushButton {{ background-color: {Colors.BG_DARK}; color: {Colors.TEXT}; "
             f"border: 1px solid {Colors.CYAN}; border-radius: 6px; padding: 0 10px; }}"
-            f"QPushButton:hover {{ background-color: rgba(34, 211, 238, 0.20); }}"
+            f"QPushButton:hover {{ background-color: {Colors.CYAN_HIGHLIGHT}; }}"
         )
         self._test_voice_btn.clicked.connect(self.voice_test_requested.emit)
         tts_row.addWidget(self._test_voice_btn)
@@ -346,7 +388,7 @@ class SettingsPanel(QWidget):
         vol_row = QHBoxLayout()
         vol_row.setSpacing(8)
         vol_lbl = QLabel(tr_key("settings.voice.volume"), self._card)
-        vol_lbl.setFont(app_font(12))
+        vol_lbl.setFont(app_font(Metrics.META_PX))
         vol_lbl.setStyleSheet(f"color: {Colors.MUTED};")
         vol_row.addWidget(vol_lbl)
         self._vol_slider = QSlider(Qt.Orientation.Horizontal, self._card)
@@ -359,7 +401,7 @@ class SettingsPanel(QWidget):
         vp_row = QHBoxLayout()
         vp_row.setSpacing(8)
         self._en_voice_combo = QComboBox(self._card)
-        self._en_voice_combo.setFont(app_font(12))
+        self._en_voice_combo.setFont(app_font(Metrics.META_PX))
         self._en_voice_combo.setStyleSheet(combo_qss)
         self._en_voice_combo.addItem(f"{tr_key('settings.voice.voice_en')}: Sarah", DEFAULT_VOICE_ID_EN)
         self._en_voice_combo.currentIndexChanged.connect(
@@ -368,7 +410,7 @@ class SettingsPanel(QWidget):
         vp_row.addWidget(self._en_voice_combo, stretch=1)
 
         self._ur_voice_combo = QComboBox(self._card)
-        self._ur_voice_combo.setFont(app_font(12))
+        self._ur_voice_combo.setFont(app_font(Metrics.META_PX))
         self._ur_voice_combo.setStyleSheet(combo_qss)
         self._ur_voice_combo.addItem(f"{tr_key('settings.voice.voice_ur')}: Sarah", DEFAULT_VOICE_ID_UR)
         self._ur_voice_combo.currentIndexChanged.connect(
@@ -381,20 +423,34 @@ class SettingsPanel(QWidget):
             tr_key("settings.voice.usage", used=initial_tts_chars, limit=MONTHLY_CHAR_LIMIT),
             self._card,
         )
-        self._usage_lbl.setFont(app_font(12))
+        self._usage_lbl.setFont(app_font(Metrics.META_PX))
         self._usage_lbl.setStyleSheet(f"color: {Colors.CYAN};")
         right_col.addWidget(self._usage_lbl)
 
         self._ur_fallback_lbl = QLabel(tr_key("settings.voice.ur_unavailable"), self._card)
-        self._ur_fallback_lbl.setFont(app_font(11))
+        self._ur_fallback_lbl.setFont(app_font(Metrics.SETTINGS_FINE_PX))
         self._ur_fallback_lbl.setStyleSheet(f"color: {Colors.AMBER};")
         self._ur_fallback_lbl.setVisible(False)
         right_col.addWidget(self._ur_fallback_lbl)
 
         attrib_lbl = QLabel(tr_key("settings.voice.attribution"), self._card)
-        attrib_lbl.setFont(app_font(11))
+        attrib_lbl.setFont(app_font(Metrics.SETTINGS_FINE_PX))
         attrib_lbl.setStyleSheet(f"color: {Colors.MUTED};")
         right_col.addWidget(attrib_lbl)
+
+        settings_actions = QHBoxLayout()
+        settings_actions.setSpacing(Metrics.SETTINGS_ACTION_GAP)
+        self._reset_btn = QPushButton(tr_key("settings.reset_assistant"), self._card)
+        self._reset_btn.setFont(app_font(Metrics.SMALL_PX))
+        self._reset_btn.setStyleSheet(self._action_button_style())
+        self._reset_btn.clicked.connect(self.reset_assistant_requested.emit)
+        settings_actions.addWidget(self._reset_btn)
+        self._floating_btn = QPushButton(tr_key("settings.open_floating"), self._card)
+        self._floating_btn.setFont(app_font(Metrics.SMALL_PX))
+        self._floating_btn.setStyleSheet(self._action_button_style())
+        self._floating_btn.clicked.connect(self.floating_requested.emit)
+        settings_actions.addWidget(self._floating_btn)
+        right_col.addLayout(settings_actions)
 
         right_col.addStretch(1)
         cols.addLayout(right_col, stretch=1)
@@ -403,6 +459,8 @@ class SettingsPanel(QWidget):
         # Sync from shared store
         self._store.language_changed.connect(self._sync_language)
         self._store.mode_changed.connect(self._sync_mode)
+        self._store.center_display_changed.connect(self._sync_center_display)
+        self._store.hologram_mode_changed.connect(self._sync_hologram_mode)
         self._sync_language(self._store.language_code)
         self._sync_mode(self._store.mode)
 
@@ -486,6 +544,7 @@ class SettingsPanel(QWidget):
 
     def _on_hands_free_toggled(self, enabled: bool) -> None:
         self._consent_lbl.setVisible(enabled)
+        self._hf_mute_btn.setEnabled(enabled)
         self._store.set_hands_free(enabled)
 
     def _on_radio_toggled(self, code: str, checked: bool) -> None:
@@ -501,6 +560,30 @@ class SettingsPanel(QWidget):
 
     def _sync_mode(self, mode: AssistantMode) -> None:
         self._mode_seg.set_mode(mode)
+
+    def _sync_center_display(self, value: str) -> None:
+        index = self._center_display_combo.findData(value)
+        if index >= 0 and index != self._center_display_combo.currentIndex():
+            self._center_display_combo.blockSignals(True)
+            self._center_display_combo.setCurrentIndex(index)
+            self._center_display_combo.blockSignals(False)
+
+    def _sync_hologram_mode(self, enabled: bool) -> None:
+        index = self._view_mode_combo.findData(enabled)
+        if index >= 0 and index != self._view_mode_combo.currentIndex():
+            self._view_mode_combo.blockSignals(True)
+            self._view_mode_combo.setCurrentIndex(index)
+            self._view_mode_combo.blockSignals(False)
+
+    @staticmethod
+    def _action_button_style() -> str:
+        return (
+            f"QPushButton {{ color: {Colors.CYAN}; background: {Colors.SURFACE}; "
+            f"border: {Metrics.PANEL_BORDER}px solid {Colors.CYAN}; border-radius: {Metrics.CONTROL_RADIUS}px; "
+            f"padding: {Metrics.CONTROL_PADDING_Y}px {Metrics.CONTROL_PADDING_X}px; }}"
+            f"QPushButton:hover {{ background: {Colors.SURFACE_ALT}; }}"
+            f"QPushButton:focus {{ border: {Metrics.FOCUS_BORDER}px solid {Colors.ICE_BLUE}; }}"
+        )
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_Escape:

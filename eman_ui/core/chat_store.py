@@ -39,6 +39,7 @@ class ChatMessage:
     text: str
     language: str
     is_online: bool
+    input_source: str = "typed"
 
 
 class ChatStore:
@@ -67,6 +68,7 @@ class ChatStore:
                             text=str(item["text"]),
                             language=str(item.get("language", tr_key("lang.name.english"))),
                             is_online=bool(item.get("is_online", False)),
+                            input_source=str(item.get("input_source", "typed")),
                         )
                     )
         except (OSError, ValueError, TypeError):
@@ -88,8 +90,21 @@ class ChatStore:
     def messages(self) -> list[ChatMessage]:
         return list(self._messages)
 
-    def append(self, sender: str, text: str, language: str, is_online: bool) -> ChatMessage:
-        msg = ChatMessage(sender=sender, text=text, language=language, is_online=is_online)
+    def append(
+        self,
+        sender: str,
+        text: str,
+        language: str,
+        is_online: bool,
+        input_source: str = "typed",
+    ) -> ChatMessage:
+        msg = ChatMessage(
+            sender=sender,
+            text=text,
+            language=language,
+            is_online=is_online,
+            input_source=input_source if input_source in {"typed", "voice"} else "typed",
+        )
         self._messages.append(msg)
         if len(self._messages) > self._max_history:
             self._messages = self._messages[-self._max_history :]

@@ -11,19 +11,27 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainterPath
 class Colors:
     """Authoritative color palette — no hardcoded colors elsewhere."""
 
-    BG_DARK = "#070B14"
-    SURFACE = "#0F1626"
-    SURFACE_ALT = "#131C31"
-    CYAN = "#22D3EE"
-    TEAL = "#2DD4BF"
-    GREEN = "#22C55E"
-    RED = "#EF4444"
-    PURPLE = "#8B5CF6"
-    ICE_BLUE = "#CBD5E1"
-    AMBER = "#FBBF24"
-    TEXT = "#E6EAF2"
-    MUTED = "#94A3B8"
-    BORDER_DIM = "#1E293B"
+    BG_DARK = "#010C17"
+    SURFACE = "#00111E"
+    SURFACE_ALT = "#031B2A"
+    CYAN = "#00E1EE"
+    TEAL = "#24C8D8"
+    GREEN = "#08EF8E"
+    RED = "#FF4D5B"
+    PURPLE = "#B26BFF"
+    ICE_BLUE = "#B6D4F1"
+    AMBER = "#FFFA4F"
+    TEXT = "#ECF5FF"
+    MUTED = "#B6D4F1"
+    BORDER_DIM = "#15506A"
+    GLOW = "#0163A1"
+    READY = "#91AABD"
+    CYAN_WASH = "rgba(0, 225, 238, 0.16)"
+    CYAN_SELECTION = "rgba(0, 225, 238, 0.25)"
+    CYAN_HIGHLIGHT = "rgba(0, 225, 238, 0.20)"
+    CYAN_EDGE = "rgba(0, 225, 238, 0.55)"
+    RED_WASH = "rgba(255, 77, 91, 0.25)"
+    RED_HIGHLIGHT = "rgba(255, 77, 91, 0.45)"
 
 
 def qcolor(hex_color: str, alpha: int = 255) -> QColor:
@@ -36,14 +44,211 @@ def qcolor(hex_color: str, alpha: int = 255) -> QColor:
 class Metrics:
     """Spacing, radii, and typography sizes."""
 
-    WINDOW_WIDTH = 1280
-    WINDOW_HEIGHT = 800
-    CHAMFER_LG = 16.0
+    WINDOW_WIDTH = 1536
+    WINDOW_HEIGHT = 1024
+    MIN_WINDOW_WIDTH = 1100
+    MIN_WINDOW_HEIGHT = 720
+    CHAMFER_LG = 18.0
     CHAMFER_MD = 12.0
     CHAMFER_SM = 8.0
-    BODY_PX = 15
+    PANEL_RADIUS = 16.0
+    PILL_RADIUS = 24.0
+    PANEL_BORDER = 2.0
+    PANEL_GLOW_WIDE = 8.0
+    PANEL_GLOW_MID = 5.0
+    PANEL_GLOW_FINE = 2.0
+    OUTER_MARGIN = 15
+    PANEL_GAP = 18
+    BODY_PX = 16
     SMALL_PX = 13
-    TITLE_PX = 20
+    TITLE_PX = 24
+    SUBTITLE_PX = 14
+    MONO_PX = 17
+    META_PX = 13
+    FIGURE_HUD_PX = 12
+    FIGURE_META_PX = 10
+    NAV_CARD_HEIGHT = 102
+    NAV_SUBTITLE_HIDE_WIDTH = 1250
+    CHAT_MIN_PX = 11
+    CHAT_MAX_PX = 20
+    CHAT_DEFAULT_PX = 17
+    PORTRAIT_FPS = 30
+    THINKING_TICK_MS = 100
+    CHAT_HISTORY_LIVE = 500
+    CHAT_HISTORY_RESTORE = 200
+    TYPEWRITER_MAX_CHARS = 300
+    TYPEWRITER_CHARS_PER_SECOND = 90
+    TITLEBAR_HEIGHT = 68
+    TITLE_LOGO_PX = 38
+    TITLE_GAP = 14
+    WINDOW_BUTTON_SIZE = 40
+    NAV_ICON_PX = 40
+    NAV_CHEVRON_PX = 22
+    NAV_TITLE_PX = 22
+    NAV_BODY_PX = 17
+    WORLD_HEADER_PX = 22
+    WORLD_THUMBNAIL_WIDTH = 250
+    WORLD_THUMBNAIL_HEIGHT = 164
+    CHAT_TAB_HEIGHT = 64
+    CHAT_INPUT_HEIGHT = 72
+    CHAT_PANEL_MIN_WIDTH = 360
+    CHAT_SCROLL_BOTTOM_THRESHOLD = 36
+    CHAT_CONTEXT_MENU_PADDING = 8
+    CHAT_TIME_FORMAT = "%H:%M"
+    PORTRAIT_DOTS = 120
+    PORTRAIT_EDGE_FADE = 0.06
+    SUGGESTION_HEIGHT = 86
+    SUGGESTION_PILL_RADIUS = 24
+    DIALOG_WIDTH = 360
+    TITLE_PADDING_X = 22
+    TITLE_DIVIDER_HEIGHT = 34
+    WINDOW_ICON_PX = 20
+    CONTROL_RADIUS = 10
+    FOCUS_BORDER = 2
+    NAV_PADDING_X = 22
+    NAV_PADDING_Y = 12
+    NAV_GAP = 18
+    NAV_TEXT_GAP = 4
+    WORLD_HEADER_ICON_PX = 24
+    WORLD_HEADER_GAP = 12
+    WORLD_PADDING = 16
+    WORLD_SECTION_GAP = 12
+    WORLD_BODY_GAP = 28
+    WORLD_ROW_H_GAP = 16
+    WORLD_ROW_V_GAP = 6
+    WORLD_ROW_PX = 17
+    WORLD_QUOTE_PX = 16
+    WORLD_QUOTE_ROW = 4
+    WORLD_MIN_HEIGHT = 210
+    STATUS_PILL_HEIGHT = 62
+    STATUS_PILL_MIN_WIDTH = 398
+    STATUS_PILL_PADDING_X = 42
+    STATUS_PILL_GAP = 16
+    STATUS_DOT_SIZE = 18
+    STATUS_TEXT_PX = 21
+    STATUS_BOTTOM_MARGIN = 16
+    PORTRAIT_MIN_WIDTH = 350
+    PORTRAIT_MIN_HEIGHT = 300
+    NAV_COMPACT_HEIGHT = 50
+    NAV_COMPACT_GAP = 6
+    NAV_REGULAR_GAP = 26
+    NAV_COMPACT_WINDOW_HEIGHT = 900
+    WORLD_COMPACT_MIN_HEIGHT = 148
+    WORLD_COMPACT_THUMB_WIDTH = 166
+    WORLD_COMPACT_THUMB_HEIGHT = 76
+    WORLD_COMPACT_ROW_PX = 13
+    WORLD_COMPACT_PADDING = 10
+    WORLD_COMPACT_GAP = 6
+    WORLD_COMPACT_ROW_GAP = 2
+    PORTRAIT_COMPACT_MIN_HEIGHT = 240
+    SUGGESTION_PADDING_X = 22
+    SUGGESTION_GAP = 18
+    SUGGESTION_ICON_PX = 28
+    SUGGESTION_TITLE_PX = 17
+    SUGGESTION_DIVIDER_HEIGHT = 34
+    SUGGESTION_PILL_PX = 15
+    SUGGESTION_PILL_PADDING_X = 16
+    SUGGESTION_PILL_PADDING_Y = 10
+    MENU_PADDING = 8
+    MENU_ITEM_PADDING_X = 14
+    MENU_ITEM_PADDING_Y = 9
+    DIALOG_PADDING = 22
+    DIALOG_TITLE_PX = 20
+    COMING_PANEL_HEIGHT = 320
+    SLIDE_DURATION_MS = 180
+    FALLBACK_LINE_WIDTH = 1.0
+    FALLBACK_LINK_SKIP = 7
+    PORTRAIT_ANIMATION_PERIOD = 180
+    PORTRAIT_DOT_ALPHA_MIN = 50
+    PORTRAIT_DOT_ALPHA_RANGE = 105
+    PORTRAIT_DOT_ALPHA_MAX = 220
+    PORTRAIT_AUDIO_ALPHA = 60
+    PORTRAIT_TWINKLE_STEP = 17
+    PORTRAIT_TWINKLE_PERIOD = 41
+    PORTRAIT_DOT_DRAW_SKIP = 4
+    PORTRAIT_LISTENING_ALPHA = 35
+    OUTER_BOTTOM_MARGIN = 40
+    TITLE_BODY_GAP = 22
+    BODY_SUGGESTION_GAP = 11
+    LAYOUT_LEFT_STRETCH = 23
+    LAYOUT_CENTER_STRETCH = 38
+    LAYOUT_CHAT_STRETCH = 34
+    LAYOUT_TOP_STRETCH = 26
+    LAYOUT_WORLD_STRETCH = 10
+    NAV_VERTICAL_GAP = 26
+    CENTER_INSET_X = 0
+    CENTER_INSET_Y = 0
+    CONTROL_PADDING_X = 12
+    CONTROL_PADDING_Y = 8
+    SETTINGS_CARD_WIDTH = 720
+    SETTINGS_CARD_HEIGHT = 700
+    SETTINGS_ICON_PX = 18
+    SETTINGS_HEADING_PX = 15
+    SETTINGS_ACTION_GAP = 8
+    SETTINGS_CLOSE_BUTTON_SIZE = 32
+    SETTINGS_DIVIDER_SIZE = 1
+    SETTINGS_METER_HEIGHT = 10
+    SETTINGS_TEST_BUTTON_HEIGHT = 28
+    SETTINGS_FINE_PX = 11
+    SETTINGS_CONTROL_PX = 13
+    SETTINGS_SUBHEADING_PX = 14
+    SETTINGS_TEXT_PX = 15
+    CONFIRM_WIDTH = 460
+    CONFIRM_HEIGHT = 244
+    CONFIRM_PADDING_X = 28
+    CONFIRM_PADDING_TOP = 22
+    CONFIRM_PADDING_BOTTOM = 24
+    CONFIRM_LAYOUT_GAP = 14
+    CONFIRM_WARNING_ICON_PX = 40
+    CONFIRM_BUTTON_WIDTH = 148
+    CONFIRM_BUTTON_HEIGHT = 42
+    CONFIRM_BUTTON_GAP = 16
+    MINI_DOCK_SIZE = 56
+    MINI_CONTROL_SIZE = 26
+    MINI_HOLO_WIDTH = 124
+    MINI_HOLO_HEIGHT = 118
+    MINI_ACTION_HEIGHT = 36
+    CHAT_PANEL_INSET = 0
+    CHAT_TAB_GAP = 0
+    CHAT_TAB_FONT_PX = 22
+    CHAT_TAB_ICON_PX = 22
+    CHAT_TAB_ACTIVE_BORDER = 3
+    CHAT_TAB_IDLE_BORDER = 1
+    CHAT_CONTENT_PADDING_X = 18
+    CHAT_CONTENT_PADDING_Y = 14
+    CHAT_CONTENT_GAP = 8
+    CHAT_DOCUMENT_MARGIN = 4
+    CHAT_BLOCK_GAP_PX = 18
+    CHAT_LINE_GAP_PX = 7
+    CHAT_LINE_HEIGHT = 1.35
+    CHAT_INPUT_PADDING_X = 20
+    CHAT_INPUT_GAP = 10
+    CHAT_INPUT_FONT_PX = 22
+    CHAT_ACTION_BUTTON_SIZE = 44
+    CHAT_ACTION_ICON_PX = 23
+    CHAT_ICON_SCALE = 0.72
+    CHAT_INPUT_HISTORY_MAX = 50
+    CHAT_FONT_STEP = 1
+    CHAT_RESTORE_BATCH = 20
+    CHAT_RESTORE_DELAY_MS = 0
+    SCROLLBAR_WIDTH = 10
+    SCROLLBAR_MIN_HANDLE = 30
+    SCROLLBAR_RADIUS = 5
+    THINKING_SLOW_HINT_SECONDS = 8
+    THINKING_ROW_PADDING_X = 10
+    THINKING_ROW_GAP = 8
+    THINKING_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+
+class Fonts:
+    """Font family tokens; bundled font files override the system fallbacks."""
+
+    MONO = "JetBrains Mono"
+    UI = "Inter"
+    URDU = "Noto Nastaliq Urdu"
+    HINDI = "Noto Sans Devanagari"
+    SYSTEM_MONO = "Consolas"
+    SYSTEM_UI = "Segoe UI"
 
 
 def chamfer_path(rect: QRectF, cut: float = Metrics.CHAMFER_MD) -> QPainterPath:
@@ -80,8 +285,8 @@ def load_fonts(fonts_dir: Path) -> dict[str, str]:
 
 def app_font(size_px: int = Metrics.BODY_PX, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
     """Return the primary UI font with clean fallbacks."""
-    font = QFont("Inter")
-    font.setFamilies(["Inter", "Segoe UI", "Noto Sans Devanagari", "Noto Nastaliq Urdu"])
+    font = QFont(Fonts.UI)
+    font.setFamilies([Fonts.UI, Fonts.SYSTEM_UI, Fonts.HINDI, Fonts.URDU])
     font.setPixelSize(size_px)
     font.setWeight(weight)
     return font
@@ -89,8 +294,8 @@ def app_font(size_px: int = Metrics.BODY_PX, weight: QFont.Weight = QFont.Weight
 
 def hud_font(size_px: int = Metrics.SMALL_PX, weight: QFont.Weight = QFont.Weight.Medium) -> QFont:
     """Return the techno/HUD monospace-style font for small labels and metrics."""
-    font = QFont("Orbitron")
-    font.setFamilies(["Orbitron", "Rajdhani", "Consolas", "Segoe UI"])
+    font = QFont(Fonts.MONO)
+    font.setFamilies([Fonts.MONO, Fonts.SYSTEM_MONO, Fonts.SYSTEM_UI])
     font.setPixelSize(size_px)
     font.setWeight(weight)
     return font

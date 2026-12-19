@@ -13,6 +13,7 @@ from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool,
 from PySide6.QtGui import QCloseEvent, QKeySequence, QPainter, QPainterPath, QPen, QResizeEvent, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QGridLayout,
     QMainWindow,
     QStackedWidget,
     QVBoxLayout,
@@ -38,40 +39,35 @@ from core.voice_stt import VoiceSTT
 from core.wake_word import WakeWordService, play_wake_chime
 from theme.theme import Colors, Metrics, chamfer_path, qcolor
 from widgets.chat_panel import ChatPanel
+from widgets.dashboard import (
+    ComingSoonPanel,
+    MyWorldCard,
+    NavigationCard,
+    PortraitWidget,
+    StatePill,
+    SuggestionsBar,
+    TitleBar,
+)
 from widgets.holo_figure import HoloFigureWidget
-from widgets.info_card import InfoCard
-from widgets.node_button import NodeButton
 from widgets.orb_simple import SimpleOrbWidget
-from widgets.status_pill import StatusPill
-from widgets.suggestions_bar import SuggestionsBar
-from widgets.title_bar import TitleBar
+from widgets.panels import Card
 
 
-class _CenterHoloFrame(QWidget):
-    """Chamfered cyan-bordered center panel hosting HoloFigureWidget."""
+class _CenterHoloFrame(Card):
+    """Chamfered center panel hosting the selected visualizer."""
 
     def __init__(self, child: QWidget, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent, chamfered=True, rounded=False)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setContentsMargins(
+            Metrics.CENTER_INSET_X, Metrics.CENTER_INSET_Y,
+            Metrics.CENTER_INSET_X, Metrics.CENTER_INSET_Y,
+        )
         layout.addWidget(child)
-
-    def paintEvent(self, event: object) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rect = QRectF(self.rect()).adjusted(2.0, 2.0, -2.0, -2.0)
-        path = chamfer_path(rect, Metrics.CHAMFER_LG)
-
-        painter.fillPath(path, qcolor(Colors.SURFACE, 175))
-        painter.setPen(QPen(qcolor(Colors.CYAN, 60), 5.0))
-        painter.drawPath(path)
-        painter.setPen(QPen(qcolor(Colors.CYAN, 225), 1.6))
-        painter.drawPath(path)
-        painter.end()
 
 
 class MainWindow(QMainWindow):
-    """Frameless 1280x800 main window with Windows drag/snap support."""
+    """Frameless Eman dashboard with Windows drag/snap support."""
 
     _RESIZE_MARGIN = 6
 
@@ -88,7 +84,7 @@ class MainWindow(QMainWindow):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
         self.resize(Metrics.WINDOW_WIDTH, Metrics.WINDOW_HEIGHT)
-        self.setMinimumSize(1024, 680)
+        self.setMinimumSize(Metrics.MIN_WINDOW_WIDTH, Metrics.MIN_WINDOW_HEIGHT)
 
         # Shared settings, state machine, chat store, and backends
         self.settings_store = SettingsStore(self._base_dir / "settings.json", self)
@@ -120,6 +116,7 @@ class MainWindow(QMainWindow):
         self._thinking_started_at: float | None = None
         self._brain_request_active = False
         self._retry_after_cancel = False
+        self._reply_source = "gemini"
 
         self._auto_probe_timer = QTimer(self)
         self._auto_probe_timer.setInterval(15000)
@@ -150,8 +147,11 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
 
         outer = QVBoxLayout(root)
-        outer.setContentsMargins(12, 8, 12, 12)
-        outer.setSpacing(10)
+        outer.setContentsMargins(
+            Metrics.OUTER_MARGIN, Metrics.OUTER_MARGIN,
+            Metrics.OUTER_MARGIN, Metrics.OUTER_BOTTOM_MARGIN,
+        )
+        outer.setSpacing(0)
 
         # 1. Custom Title Bar
         self.title_bar = TitleBar(root)
@@ -164,60 +164,68 @@ class MainWindow(QMainWindow):
         self.title_bar.hands_free_mute_toggled.connect(self.settings_store.set_hands_free_muted)
         outer.addWidget(self.title_bar)
 
-        # 2. Main 3-column body
-        body = QHBoxLayout()
-        body.setContentsMargins(8, 2, 8, 2)
-        body.setSpacing(18)
+        # 2. Reference layout: navigation/center/world on the left, chat on the right.
+        outer.addSpacing(Metrics.TITLE_BODY_GAP)
+        body = QWidget(root)
+        body_grid = QGridLayout(body)
+        body_grid.setContentsMargins(0, 0, 0, 0)
+        body_grid.setHorizontalSpacing(Metrics.PANEL_GAP)
+        body_grid.setVerticalSpacing(Metrics.PANEL_GAP)
+        body_grid.setColumnStretch(0, Metrics.LAYOUT_LEFT_STRETCH)
+        body_grid.setColumnStretch(1, Metrics.LAYOUT_CENTER_STRETCH)
+        body_grid.setColumnStretch(2, Metrics.LAYOUT_CHAT_STRETCH)
+        body_grid.setRowStretch(0, Metrics.LAYOUT_TOP_STRETCH)
+        body_grid.setRowStretch(1, Metrics.LAYOUT_WORLD_STRETCH)
 
-        # Left column: 4 NodeButtons + spacing for elbow connectors + InfoCard
-        left_col = QVBoxLayout()
-        left_col.setSpacing(14)
+        nav = QWidget(body)
+        nav_layout = QVBoxLayout(nav)
+        self._nav_layout = nav_layout
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        nav_layout.setSpacing(Metrics.NAV_VERTICAL_GAP)
+        self._node_memory = NavigationCard(
+            tr_key("nav.memory"), tr_key("nav.memory.subtitle"), "brain", nav
+        )
+        self._node_skills = NavigationCard(
+            tr_key("nav.skills"), tr_key("nav.skills.subtitle"), "code", nav
+        )
+        self._node_character = NavigationCard(
+            tr_key("nav.character"), tr_key("nav.character.subtitle"), "user", nav
+        )
+        self._node_settings = NavigationCard(
+            tr_key("nav.settings"), tr_key("nav.settings.subtitle"), "gear", nav
+        )
+        self._nodes = [self._node_memory, self._node_skills, self._node_character, self._node_settings]
+        for card in self._nodes:
+            nav_layout.addWidget(card)
+        nav_layout.addStretch(1)
+        body_grid.addWidget(nav, 0, 0)
 
-        self._node_memory = NodeButton(tr_key("nav.memory"), "brain", Colors.CYAN, root)
-        self._node_skills = NodeButton(tr_key("nav.skills"), "star", Colors.GREEN, root)
-        self._node_character = NodeButton(tr_key("nav.character"), "user", Colors.RED, root)
-        self._node_settings = NodeButton(tr_key("nav.settings"), "gear", Colors.ICE_BLUE, root)
-        self._nodes: list[tuple[NodeButton, str]] = [
-            (self._node_memory, Colors.CYAN),
-            (self._node_skills, Colors.GREEN),
-            (self._node_character, Colors.RED),
-            (self._node_settings, Colors.ICE_BLUE),
-        ]
-        for btn, _color in self._nodes:
-            left_col.addWidget(btn)
-
-        left_col.addStretch(1)
-        self.info_card = InfoCard(root)
-        left_col.addWidget(self.info_card)
-
-        body.addLayout(left_col, stretch=0)
-        body.addSpacing(38)  # Room for elbow connector lines
-
-        # Center column: HoloFigure / SimpleOrb frame + StatusPill
-        center_col = QVBoxLayout()
-        center_col.setSpacing(14)
-
-        self._center_stack = QStackedWidget(root)
+        self._center_stack = QStackedWidget(body)
+        self.portrait_widget = PortraitWidget(self._assets_dir / "portrait.png", self._center_stack)
         self.holo_figure = HoloFigureWidget(
-            silhouette_path=self._assets_dir / "silhouette.png",
-            parent=self._center_stack,
+            silhouette_path=self._assets_dir / "silhouette.png", parent=self._center_stack
         )
         self.simple_orb = SimpleOrbWidget(self._center_stack)
+        self._center_stack.addWidget(self.portrait_widget)
         self._center_stack.addWidget(self.holo_figure)
         self._center_stack.addWidget(self.simple_orb)
+        self._apply_center_display()
+        self._holo_frame = _CenterHoloFrame(self._center_stack, body)
+        self.status_pill = StatePill(body)
+        status_wrap = QWidget(body)
+        status_layout = QVBoxLayout(status_wrap)
+        status_layout.setContentsMargins(0, 0, 0, Metrics.STATUS_BOTTOM_MARGIN)
+        status_layout.addStretch(1)
+        status_layout.addWidget(self.status_pill, alignment=Qt.AlignmentFlag.AlignHCenter)
+        center_overlay = QGridLayout()
+        center_overlay.setContentsMargins(0, 0, 0, 0)
+        center_overlay.addWidget(self._holo_frame, 0, 0)
+        center_overlay.addWidget(status_wrap, 0, 0, alignment=Qt.AlignmentFlag.AlignBottom)
+        center_host = QWidget(body)
+        center_host.setLayout(center_overlay)
+        body_grid.addWidget(center_host, 0, 1)
 
-        self._holo_frame = _CenterHoloFrame(self._center_stack, root)
-        center_col.addWidget(self._holo_frame, stretch=1)
-
-        self.status_pill = StatusPill(root)
-        self.status_pill.mic_clicked.connect(self._on_mic_toggled)
-        self.status_pill.power_clicked.connect(self._on_power_reset)
-        center_col.addWidget(self.status_pill, alignment=Qt.AlignmentFlag.AlignHCenter)
-
-        body.addLayout(center_col, stretch=1)
-
-        # Right column: Chat & Notes panel
-        self.chat_panel = ChatPanel(root)
+        self.chat_panel = ChatPanel(body)
         self.chat_panel.send_text.connect(self._on_user_send)
         self.chat_panel.mic_tapped.connect(self._on_mic_toggled)
         self.chat_panel.replay_requested.connect(self._on_replay_requested)
@@ -225,12 +233,18 @@ class MainWindow(QMainWindow):
         self.chat_panel.retry_requested.connect(self._on_retry_last)
         self.chat_panel.notes_panel.set_text(self.settings_store.notes)
         self.chat_panel.notes_panel.notes_changed.connect(self.settings_store.set_notes)
-        body.addWidget(self.chat_panel, stretch=0)
+        self.chat_panel.set_replay_enabled(self.tts.is_available)
+        body_grid.addWidget(self.chat_panel, 0, 2, 2, 1)
 
-        outer.addLayout(body, stretch=1)
+        self.info_card = MyWorldCard(self._assets_dir / "world.jpg", body)
+        self.info_card.mode_selected.connect(self.settings_store.set_mode)
+        self.info_card.language_selected.connect(self.settings_store.set_language)
+        body_grid.addWidget(self.info_card, 1, 0, 1, 2)
+        outer.addWidget(body, stretch=1)
 
         # 3. Bottom Suggestions Bar
-        self.suggestions_bar = SuggestionsBar(root)
+        outer.addSpacing(Metrics.BODY_SUGGESTION_GAP)
+        self.suggestions_bar = SuggestionsBar(self._base_dir / "config" / "suggestions.json", root)
         self.suggestions_bar.suggestion_clicked.connect(self._on_user_send)
         outer.addWidget(self.suggestions_bar)
 
@@ -243,8 +257,20 @@ class MainWindow(QMainWindow):
         )
         self._node_settings.clicked.connect(self.settings_panel.open_panel)
         self.title_bar.gear_clicked.connect(self.settings_panel.open_panel)
+        self.coming_soon_panel = ComingSoonPanel(self)
+        self._node_memory.clicked.connect(
+            lambda: self.coming_soon_panel.open_for(tr_key("nav.memory"))
+        )
+        self._node_skills.clicked.connect(
+            lambda: self.coming_soon_panel.open_for(tr_key("nav.skills"))
+        )
+        self._node_character.clicked.connect(
+            lambda: self.coming_soon_panel.open_for(tr_key("nav.character"))
+        )
         self.settings_panel.mic_test_toggled.connect(self._on_mic_test_toggled)
         self.settings_panel.voice_test_requested.connect(self._on_voice_test)
+        self.settings_panel.reset_assistant_requested.connect(self._on_power_reset)
+        self.settings_panel.floating_requested.connect(self._enter_floating_mode)
         self.settings_store.voice_settings_changed.connect(self._apply_voice_settings)
         self._apply_voice_settings()
         self._load_female_voices_async()
@@ -267,6 +293,11 @@ class MainWindow(QMainWindow):
         self.settings_store.mode_changed.connect(self._on_mode_changed)
         self.settings_store.language_changed.connect(self._on_language_changed)
         self.settings_store.hologram_mode_changed.connect(self._on_hologram_mode_changed)
+        self.settings_store.center_display_changed.connect(self._on_center_display_changed)
+        self.info_card.set_mode(self.settings_store.mode, self._auto_online_cache)
+        self.info_card.set_language(self.settings_store.language_code)
+        self.title_bar.set_status_mode(self.settings_store.mode)
+        self.title_bar.set_language_code(self.settings_store.language_code)
         self._on_mode_changed(self.settings_store.mode)
         self._on_language_changed(self.settings_store.language_code)
         self._on_hologram_mode_changed(self.settings_store.hologram_mode)
@@ -275,7 +306,9 @@ class MainWindow(QMainWindow):
         # Wire state machine, mock mic/audio, and Gemini brain signals
         self.state_machine.state_changed.connect(self._on_state_changed)
         self.backend.mic_level_changed.connect(self.holo_figure.set_mic_level)
+        self.backend.mic_level_changed.connect(self.portrait_widget.set_audio_level)
         self.backend.audio_level_changed.connect(self.holo_figure.set_audio_level)
+        self.backend.audio_level_changed.connect(self.portrait_widget.set_audio_level)
         self.backend.mic_level_changed.connect(self.simple_orb.set_mic_level)
         self.backend.audio_level_changed.connect(self.simple_orb.set_audio_level)
         self.backend.mic_level_changed.connect(self.mini_widget.holo_figure.set_mic_level)
@@ -299,6 +332,7 @@ class MainWindow(QMainWindow):
         )
         self.stt.transcribing_started.connect(self._on_stt_latency_transcribe)
         self.stt.mic_level_changed.connect(self.holo_figure.set_mic_level)
+        self.stt.mic_level_changed.connect(self.portrait_widget.set_audio_level)
         self.stt.mic_level_changed.connect(self.simple_orb.set_mic_level)
         self.stt.mic_level_changed.connect(self.mini_widget.holo_figure.set_mic_level)
         self.stt.mic_level_changed.connect(self.settings_panel.set_mic_level)
@@ -310,6 +344,7 @@ class MainWindow(QMainWindow):
         self.tts.speaking_started.connect(self._on_tts_started)
         self.tts.speaking_finished.connect(self._on_tts_finished)
         self.tts.audio_level_changed.connect(self.holo_figure.set_audio_level)
+        self.tts.audio_level_changed.connect(self.portrait_widget.set_audio_level)
         self.tts.audio_level_changed.connect(self._on_tts_audio_latency)
         self.tts.audio_level_changed.connect(self.simple_orb.set_audio_level)
         self.tts.audio_level_changed.connect(self.mini_widget.holo_figure.set_audio_level)
@@ -328,11 +363,7 @@ class MainWindow(QMainWindow):
         # Load persisted chat history (or keep initial sample if empty)
         saved_msgs = self.chat_store.messages
         if saved_msgs:
-            self.chat_panel.clear_messages()
-            for msg in saved_msgs:
-                self.chat_panel.add_message(
-                    msg.sender, msg.text, msg.language, msg.is_online, animate=False
-                )
+            self.chat_panel.load_history(saved_msgs)
 
         # Auto-reduce ChatPanel effects in Simple mode or if HoloFigure FPS < 40
         self._perf_timer = QTimer(self)
@@ -377,6 +408,7 @@ class MainWindow(QMainWindow):
 
     def _on_mode_changed(self, mode: AssistantMode) -> None:
         self.title_bar.set_status_mode(mode)
+        self.info_card.set_mode(mode, self._auto_online_cache)
         if mode == AssistantMode.AUTO:
             self._auto_fail_count = 0
             self.title_bar.set_effective_online(self._auto_online_cache)
@@ -406,6 +438,7 @@ class MainWindow(QMainWindow):
 
         if self.settings_store.mode == AssistantMode.AUTO:
             self.title_bar.set_effective_online(self._auto_online_cache)
+            self.info_card.set_effective_online(self._auto_online_cache)
         self.brain.log_mode_decision(
             f"mode=auto check_ok={reachable} fail_count={self._auto_fail_count} "
             f"effective_online={self._auto_online_cache}"
@@ -413,12 +446,25 @@ class MainWindow(QMainWindow):
 
     def _on_language_changed(self, code: str) -> None:
         self.title_bar.set_language_code(code)
+        self.info_card.set_language(code)
         self.settings_store.set_speech_language(code)
         self.stt.set_language(code)
 
     def _on_hologram_mode_changed(self, enabled: bool) -> None:
-        self._center_stack.setCurrentIndex(0 if enabled else 1)
+        self._apply_center_display()
         self._check_perf_budget()
+
+    def _on_center_display_changed(self, _value: str) -> None:
+        self._apply_center_display()
+
+    def _apply_center_display(self) -> None:
+        if self.settings_store.center_display == "portrait":
+            self._center_stack.setCurrentWidget(self.portrait_widget)
+            self.portrait_widget.set_reduced(not self.settings_store.hologram_mode)
+            return
+        self.portrait_widget.set_reduced(True)
+        selected = self.holo_figure if self.settings_store.hologram_mode else self.simple_orb
+        self._center_stack.setCurrentWidget(selected)
 
     def _check_perf_budget(self) -> None:
         is_simple = not self.settings_store.hologram_mode
@@ -454,10 +500,12 @@ class MainWindow(QMainWindow):
         mode = self.settings_store.mode
         if mode == AssistantMode.OFFLINE:
             self.title_bar.set_effective_online(False)
+            self.info_card.set_effective_online(False)
             self.brain.log_mode_decision("mode=offline check=skipped chosen_backend=offline_stub")
             self._dispatch_user_message(clean, is_online=False, from_voice=from_voice)
         elif mode == AssistantMode.ONLINE:
             self.title_bar.set_effective_online(True)
+            self.info_card.set_effective_online(True)
             self.brain.log_mode_decision("mode=online check=skipped chosen_backend=gemini")
             self._dispatch_user_message(clean, is_online=True, from_voice=from_voice)
         else:
@@ -479,10 +527,14 @@ class MainWindow(QMainWindow):
         self._pending_online = is_online
         self._pending_lang = lang_tag
 
-        display_user = tr_key("chat.you_said", text=clean) if from_voice else clean
-        self.chat_store.append("user", clean, lang_tag, is_online)
+        display_user = clean
+        self.chat_store.append(
+            "user", clean, lang_tag, is_online,
+            input_source="voice" if from_voice else "typed",
+        )
         self.chat_panel.add_message(
-            "user", display_user, lang_tag, is_online, raw_text=clean
+            "user", display_user, lang_tag, is_online, raw_text=clean,
+            input_source="voice" if from_voice else "typed",
         )
         self.mini_widget.set_transcript(clean)
 
@@ -490,6 +542,9 @@ class MainWindow(QMainWindow):
         outcome = self.actions.handle(clean)
         self.holo_figure.set_route_debug(self.actions.last_route)
         if outcome.handled:
+            self._reply_source = (
+                "notes" if "show_tasks" in self.actions.last_route.lower() else "local command"
+            )
             if outcome.confirm_callback is not None:
                 self._pending_confirm_cb = outcome.confirm_callback
                 self.confirm_overlay.open_confirm(outcome.confirm_label)
@@ -503,10 +558,12 @@ class MainWindow(QMainWindow):
             self._run_auto_probe()
 
         if not is_online:
+            self._reply_source = "local brain"
             self._on_brain_reply(tr_key("brain.offline_local_reply"))
             return
 
         if is_mock_brain_enabled():
+            self._reply_source = "mock"
             self.state_machine.transition_to(AssistantState.THINKING, force=True)
             self._pending_meta.append((lang_tag, is_online))
             QTimer.singleShot(
@@ -516,6 +573,8 @@ class MainWindow(QMainWindow):
                 ),
             )
             return
+
+        self._reply_source = "gemini"
 
         if not self.brain.has_api_key():
             self._on_brain_error(tr_key("brain.no_key"))
@@ -815,7 +874,16 @@ class MainWindow(QMainWindow):
         if self._latency:
             self._latency.mark("brain_done")
         self.chat_store.append("eman", display_text, lang_tag, is_online)
-        self.chat_panel.add_message("eman", display_text, lang_tag, is_online)
+        elapsed_seconds = (
+            max(0.0, time.monotonic() - self._latency.started)
+            if self._latency is not None else None
+        )
+        self.chat_panel.add_message(
+            "eman", display_text, lang_tag, is_online,
+            source=tr_key(f"chat.source.{self._reply_source.replace(' ', '_')}"),
+            seconds=elapsed_seconds,
+            replay_enabled=self.tts.is_available,
+        )
         if self._latency:
             self._latency.mark("reply_rendered")
         should_speak = self._speak_next_reply
@@ -877,8 +945,10 @@ class MainWindow(QMainWindow):
             self._thinking_started_at = None
             self.chat_panel.set_thinking_elapsed(0, active=False)
         self.holo_figure.set_state(new)
+        self.portrait_widget.set_state(new)
         self.simple_orb.set_state(new)
         self.status_pill.set_state(new)
+        self.info_card.set_state(new)
         self.mini_widget.set_state(new)
         self.chat_panel.set_listening(new == AssistantState.LISTENING)
         self.chat_panel.set_thinking_active(new == AssistantState.THINKING)
@@ -904,62 +974,29 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if hasattr(self, "_nodes"):
+            compact = self.height() < Metrics.NAV_COMPACT_WINDOW_HEIGHT
+            self._nav_layout.setSpacing(
+                Metrics.NAV_COMPACT_GAP if compact else Metrics.NAV_REGULAR_GAP
+            )
+            for card in self._nodes:
+                card.setMinimumHeight(
+                    Metrics.NAV_COMPACT_HEIGHT if compact else Metrics.NAV_CARD_HEIGHT
+                )
+                card.set_subtitle_visible(self.width() >= Metrics.NAV_SUBTITLE_HIDE_WIDTH)
+            self.info_card.set_compact(compact)
         if hasattr(self, "settings_panel") and self.settings_panel.isVisible():
             self.settings_panel.setGeometry(self.rect())
         if hasattr(self, "confirm_overlay") and self.confirm_overlay.isVisible():
             self.confirm_overlay.setGeometry(self.rect())
 
     # ------------------------------------------------------------------
-    # Painting: HUD grid, outer chamfer border, and 4 elbow connectors
+    # Painting: theme background
     # ------------------------------------------------------------------
 
     def paintEvent(self, event: object) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-        # Base dark background
-        painter.fillRect(self.rect(), qcolor(Colors.BG_DARK, 255))
-
-        # Subtle HUD grid
-        painter.setPen(QPen(qcolor(Colors.CYAN, 11), 1.0))
-        step = 36
-        for x in range(0, self.width(), step):
-            painter.drawLine(x, 0, x, self.height())
-        for y in range(0, self.height(), step):
-            painter.drawLine(0, y, self.width(), y)
-
-        # Outer chamfered window border
-        win_rect = QRectF(self.rect()).adjusted(3.0, 3.0, -3.0, -3.0)
-        win_path = chamfer_path(win_rect, Metrics.CHAMFER_LG)
-        painter.setPen(QPen(qcolor(Colors.CYAN, 40), 4.0))
-        painter.drawPath(win_path)
-        painter.setPen(QPen(qcolor(Colors.CYAN, 165), 1.4))
-        painter.drawPath(win_path)
-
-        # Glowing elbow connector lines from each NodeButton to _holo_frame
-        frame_tl = self._holo_frame.mapTo(self, self._holo_frame.rect().topLeft())
-        target_x = float(frame_tl.x()) + 2.0
-        frame_mid_y = float(frame_tl.y()) + self._holo_frame.height() * 0.44
-        target_offsets = (-52.0, -18.0, 18.0, 52.0)
-
-        for (btn, color_hex), dy in zip(self._nodes, target_offsets):
-            start = btn.right_anchor_in(self)
-            end = QPointF(target_x, frame_mid_y + dy)
-            mid_x = start.x() + 18.0
-            elbow = QPointF(mid_x, start.y())
-            diag_end = QPointF(min(target_x - 10.0, mid_x + 24.0), end.y())
-
-            line_path = QPainterPath()
-            line_path.moveTo(start)
-            line_path.lineTo(elbow)
-            line_path.lineTo(diag_end)
-            line_path.lineTo(end)
-
-            painter.setPen(QPen(qcolor(color_hex, 65), 4.2))
-            painter.drawPath(line_path)
-            painter.setPen(QPen(qcolor(color_hex, 225), 1.6))
-            painter.drawPath(line_path)
-
+        painter.fillRect(self.rect(), qcolor(Colors.BG_DARK))
         painter.end()
 
     # ------------------------------------------------------------------
