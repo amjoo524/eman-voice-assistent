@@ -614,7 +614,7 @@ class ChatPanel(QWidget):
         self._jump_btn.clicked.connect(self._scroll_to_bottom)
         chat_layout.addWidget(self._jump_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        # Glowing 3-dot thinking indicator + 8s "Still thinking..." / Cancel bar
+        # Glowing 3-dot thinking indicator and elapsed-time / recovery controls
         self._thinking_dots = _ThinkingIndicator(chat_page)
         chat_layout.addWidget(self._thinking_dots)
 
@@ -623,20 +623,32 @@ class ChatPanel(QWidget):
         tb_layout = QHBoxLayout(self._thinking_bar)
         tb_layout.setContentsMargins(8, 2, 8, 2)
         tb_layout.setSpacing(8)
-        tb_lbl = QLabel(tr_key("brain.still_thinking"), self._thinking_bar)
-        tb_lbl.setFont(app_font(13))
-        tb_lbl.setStyleSheet(f"color: {Colors.CYAN};")
-        tb_layout.addWidget(tb_lbl, stretch=1)
-        cancel_btn = QPushButton(tr_key("brain.cancel"), self._thinking_bar)
-        cancel_btn.setFixedHeight(26)
-        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        cancel_btn.setFont(app_font(12))
-        cancel_btn.setStyleSheet(
+        self._thinking_label = QLabel(tr_key("brain.thinking_elapsed", seconds=0), self._thinking_bar)
+        self._thinking_label.setFont(app_font(13))
+        self._thinking_label.setStyleSheet(f"color: {Colors.CYAN};")
+        tb_layout.addWidget(self._thinking_label, stretch=1)
+        self._thinking_cancel_btn = QPushButton(tr_key("brain.cancel"), self._thinking_bar)
+        self._thinking_cancel_btn.setFixedHeight(26)
+        self._thinking_cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._thinking_cancel_btn.setFont(app_font(12))
+        self._thinking_cancel_btn.setStyleSheet(
             f"QPushButton {{ background-color: rgba(239, 68, 68, 0.20); color: {Colors.TEXT}; "
             f"border: 1px solid {Colors.RED}; border-radius: 6px; padding: 0 10px; }}"
         )
-        cancel_btn.clicked.connect(self.cancel_requested.emit)
-        tb_layout.addWidget(cancel_btn)
+        self._thinking_cancel_btn.clicked.connect(self.cancel_requested.emit)
+        self._thinking_cancel_btn.setVisible(False)
+        tb_layout.addWidget(self._thinking_cancel_btn)
+        self._thinking_retry_btn = QPushButton(tr_key("brain.retry"), self._thinking_bar)
+        self._thinking_retry_btn.setFixedHeight(26)
+        self._thinking_retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._thinking_retry_btn.setFont(app_font(12))
+        self._thinking_retry_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {Colors.SURFACE_ALT}; color: {Colors.CYAN}; "
+            f"border: 1px solid {Colors.CYAN}; border-radius: 6px; padding: 0 10px; }}"
+        )
+        self._thinking_retry_btn.clicked.connect(self.retry_requested.emit)
+        self._thinking_retry_btn.setVisible(False)
+        tb_layout.addWidget(self._thinking_retry_btn)
         chat_layout.addWidget(self._thinking_bar)
 
         # 3D bottom input pill with Send + Mic buttons
@@ -706,8 +718,21 @@ class ChatPanel(QWidget):
         self._thinking_dots.set_active(active)
 
     def set_still_thinking(self, visible: bool) -> None:
-        """Show or hide the 'Still thinking...' + Cancel bar."""
+        """Compatibility method for existing callers."""
         self._thinking_bar.setVisible(visible)
+
+    def set_thinking_elapsed(self, seconds: int, active: bool, can_recover: bool = False) -> None:
+        """Show elapsed thinking time and reveal recovery buttons after 30 seconds."""
+        if not active:
+            self._thinking_bar.setVisible(False)
+            self._thinking_cancel_btn.setVisible(False)
+            self._thinking_retry_btn.setVisible(False)
+            return
+        text_key = "brain.still_working" if seconds >= 8 else "brain.thinking_elapsed"
+        self._thinking_label.setText(tr_key(text_key, seconds=seconds))
+        self._thinking_bar.setVisible(True)
+        self._thinking_cancel_btn.setVisible(can_recover)
+        self._thinking_retry_btn.setVisible(can_recover)
 
     def set_tab(self, index: int) -> None:
         """Switch between Chat (0) and Notes (1) tabs."""

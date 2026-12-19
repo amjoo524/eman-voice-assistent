@@ -37,16 +37,16 @@ class SettingsStore(QObject):
             "hologram_mode": True,
             "notes": "",
             "permissions": {
-                "microphone": True,
-                "files": True,
-                "system_control": True,
-                "apps_access": True,
+                "microphone": False,
+                "files": False,
+                "system_control": False,
+                "apps_access": False,
             },
             "main_window": {},
             "mini_widget": {"collapsed": False},
             "voice": {
                 "mic_device": None,
-                "speech_language": "auto",
+                "speech_language": "en",
                 "noise_threshold": 0.015,
                 "hands_free": False,
                 "wake_sensitivity": 0.65,
@@ -62,24 +62,31 @@ class SettingsStore(QObject):
         """Load settings from JSON, falling back safely to defaults on error."""
         defaults = self._defaults()
         if not self._path.exists():
-            self._data = defaults
+            example_path = Path(__file__).resolve().parent.parent / "settings.example.json"
+            try:
+                raw = json.loads(example_path.read_text(encoding="utf-8"))
+                self._data = self._merge_settings(defaults, raw)
+                self.save()
+            except (OSError, ValueError, TypeError):
+                self._data = defaults
             return
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                self._data = defaults
-                return
-            merged = defaults.copy()
-            merged.update({k: v for k, v in raw.items() if k in defaults})
-            if isinstance(raw.get("permissions"), dict):
-                perms = defaults["permissions"].copy()
-                perms.update(
-                    {k: bool(v) for k, v in raw["permissions"].items() if k in perms}
-                )
-                merged["permissions"] = perms
-            self._data = merged
+            self._data = self._merge_settings(defaults, raw)
         except (OSError, ValueError, TypeError):
             self._data = defaults
+
+    @staticmethod
+    def _merge_settings(defaults: dict[str, Any], raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            return defaults
+        merged = defaults.copy()
+        merged.update({k: v for k, v in raw.items() if k in defaults})
+        if isinstance(raw.get("permissions"), dict):
+            perms = defaults["permissions"].copy()
+            perms.update({k: bool(v) for k, v in raw["permissions"].items() if k in perms})
+            merged["permissions"] = perms
+        return merged
 
     def save(self) -> None:
         """Persist current settings to JSON."""
@@ -211,8 +218,8 @@ class SettingsStore(QObject):
     @property
     def speech_language(self) -> str:
         voice = self._data.get("voice", {})
-        val = voice.get("speech_language", "auto") if isinstance(voice, dict) else "auto"
-        return str(val or "auto")
+        val = voice.get("speech_language", self.language_code) if isinstance(voice, dict) else self.language_code
+        return str(val or self.language_code)
 
     def set_speech_language(self, code: str) -> None:
         voice = self._data.setdefault("voice", {})

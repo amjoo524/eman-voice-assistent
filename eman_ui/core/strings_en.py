@@ -144,11 +144,12 @@ STRINGS_EN: dict[str, str] = {
     "mini.default_transcript": "Play a song",
 
     # Debug HUD
-    "debug.hud": "FPS: {fps:.1f}  |  Particles: {count}  |  State: {state}  |  Wake: {wake_score:.2f} (#{wake_count})",
+    "debug.hud": "FPS: {fps:.1f}  |  Particles: {count}  |  State: {state}  |  Wake: {wake_score:.2f} (#{wake_count})  |  {route}",
 
     # Brain & connectivity
     "brain.no_key": "Gemini key not found. Add it to the .env file.",
     "brain.offline_reply": "Offline mode has no local brain yet. Switch to Online or Auto.",
+    "brain.offline_local_reply": "Offline mode: I can run computer commands and answer from your notes. Try: lower the volume, open Notepad, or ask about your notes.",
     "brain.err.rate_limit_minute": "Too many requests this minute. Please wait a moment.",
     "brain.err.rate_limit_daily": "Daily free limit reached for this model. Try again after the reset, or switch model in .env.",
     "brain.err.free_tier_unavailable": "This model is not available on the free tier.",
@@ -159,8 +160,10 @@ STRINGS_EN: dict[str, str] = {
     "brain.err.unknown": "Something went wrong. See the log file.",
     "brain.err.retry_hint": " Try again in about {seconds} seconds.",
     "brain.still_thinking": "Still thinking...",
+    "brain.thinking_elapsed": "Thinking · {seconds}s",
+    "brain.still_working": "Still working... {seconds}s",
     "brain.cancel": "Cancel",
-    "brain.retry": "Retry",
+    "brain.retry": "Try again",
     "brain.cancelled": "Request cancelled.",
     "brain.mock_notice": "Mock brain active (EMAN_USE_MOCK_BRAIN=1).",
     "chat.you_said": "You said: {text}",
