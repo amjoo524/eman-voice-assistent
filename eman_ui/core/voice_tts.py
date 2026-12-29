@@ -7,26 +7,26 @@ import threading
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from core.tts_provider import TTSProvider
+
 try:
     import pyttsx3
 except ImportError:  # pragma: no cover
     pyttsx3 = None  # type: ignore[assignment]
 
 
-class VoiceTTS(QObject):
+class VoiceTTS(TTSProvider):
     """Non-blocking offline TTS speaker that drives SPEAKING state and audio levels."""
 
-    speaking_started = Signal()
-    speaking_finished = Signal()
-    audio_level_changed = Signal(float)
-    error_occurred = Signal(str)
     _worker_done = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._lock = threading.Lock()
         self._engine: object | None = None
+        self._worker_thread: threading.Thread | None = None
         self._is_speaking = False
+        self._volume = 0.85
         self._phase = 0.0
 
         self._level_timer = QTimer(self)
@@ -43,8 +43,12 @@ class VoiceTTS(QObject):
     def is_speaking(self) -> bool:
         return self._is_speaking
 
-    def speak(self, text: str) -> bool:
+    def set_volume(self, volume: float) -> None:
+        self._volume = max(0.0, min(1.0, float(volume)))
+
+    def speak(self, text: str, language: str = "") -> bool:
         """Speak text asynchronously on a worker thread. Returns False if unavailable."""
+        _ = language
         clean = text.strip()
         if not clean or pyttsx3 is None:
             return False
@@ -55,12 +59,24 @@ class VoiceTTS(QObject):
         self._level_timer.start()
         self.speaking_started.emit()
 
-        thread = threading.Thread(target=self._run_tts, args=(clean,), daemon=True)
-        thread.start()
+        self._worker_thread = threading.Thread(target=self._run_tts, args=(clean,), daemon=True)
+        self._worker_thread.start()
         return True
+
+    def cancel(self) -> None:
+        """TTSProvider-compatible alias for stop()."""
+        self.stop()
+
+    def shutdown(self) -> None:
+        """Stop playback and wait briefly for the worker thread."""
+        self.stop()
+        if self._worker_thread is not None and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=1.0)
+        self._worker_thread = None
 
     def stop(self) -> None:
         """Stop any ongoing speech immediately."""
+        was_speaking = self._is_speaking
         self._is_speaking = False
         self._level_timer.stop()
         self.audio_level_changed.emit(0.15)
@@ -70,6 +86,8 @@ class VoiceTTS(QObject):
                     self._engine.stop()
                 except Exception:  # noqa: BLE001
                     pass
+        if was_speaking:
+            self.speaking_finished.emit()
 
     @staticmethod
     def _select_female_voice(engine: object) -> None:
@@ -97,6 +115,7 @@ class VoiceTTS(QObject):
                 engine = pyttsx3.init()
                 self._select_female_voice(engine)
                 engine.setProperty("rate", 172)
+                engine.setProperty("volume", self._volume)
                 self._engine = engine
             engine.say(text)
             engine.runAndWait()

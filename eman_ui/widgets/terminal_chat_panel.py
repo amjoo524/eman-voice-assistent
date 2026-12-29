@@ -61,6 +61,7 @@ class TerminalChatPanel(Card):
         self._thinking_elapsed = 0
         self._restore_queue: list[object] = []
         self._restore_index = 0
+        self._streaming_index: int | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(Metrics.CHAT_PANEL_INSET, Metrics.CHAT_PANEL_INSET, Metrics.CHAT_PANEL_INSET, Metrics.CHAT_PANEL_INSET)
@@ -361,6 +362,97 @@ class TerminalChatPanel(Card):
     def _render_entries(self) -> None:
         html_doc = "".join(self._render_entry(entry, index) for index, entry in enumerate(self._entries))
         self._browser.setHtml(html_doc)
+
+    def begin_streaming_message(self, language: str, source: str | None = None) -> None:
+        """Create a live placeholder entry that updates incrementally as chunks arrive."""
+        self.discard_streaming_message()
+        self._entries.append({
+            "sender": "eman",
+            "text": "",
+            "language": language,
+            "is_error": False,
+            "input_source": "typed",
+            "source": source or "",
+            "seconds": None,
+            "time": datetime.now().strftime(Metrics.CHAT_TIME_FORMAT),
+            "replay_enabled": False,
+        })
+        self._streaming_index = len(self._entries) - 1
+
+    def append_streaming_chunk(self, chunk: str) -> None:
+        """Append an incremental text chunk to the active streaming entry."""
+        if self._streaming_index is None or not chunk:
+            return
+        if self._streaming_index >= len(self._entries):
+            self._streaming_index = None
+            return
+        entry = self._entries[self._streaming_index]
+        raw = str(entry.get("raw_stream", "")) + chunk
+        entry["raw_stream"] = raw
+        # Hide any trailing [[ACTION:...]] tag while streaming.
+        visible = raw.split("[[ACTION:", 1)[0].rstrip()
+        if visible == entry.get("text"):
+            return
+        entry["text"] = visible
+        self._thinking_line.setVisible(False)
+        self._thinking_timer.stop()
+        scrollbar = self._browser.verticalScrollBar()
+        was_at_bottom = scrollbar.maximum() - scrollbar.value() <= Metrics.CHAT_SCROLL_BOTTOM_THRESHOLD
+        self._render_entries()
+        if was_at_bottom:
+            QTimer.singleShot(0, self._scroll_to_bottom)
+        else:
+            self._new_output.setVisible(True)
+
+    def finish_streaming_message(
+        self,
+        sender: str,
+        text: str,
+        language: str,
+        is_online: bool,
+        source: str | None = None,
+        seconds: float | None = None,
+        replay_enabled: bool = True,
+    ) -> None:
+        """Finalize the active streaming entry or append a normal message if none is active."""
+        if self._streaming_index is None or self._streaming_index >= len(self._entries):
+            self.add_message(
+                sender, text, language, is_online,
+                source=source, seconds=seconds, replay_enabled=replay_enabled,
+            )
+            return
+        self._thinking_line.setVisible(False)
+        self._thinking_timer.stop()
+        entry = self._entries[self._streaming_index]
+        entry.update({
+            "sender": sender,
+            "text": text,
+            "language": language,
+            "is_error": False,
+            "source": source or "",
+            "seconds": seconds,
+            "time": datetime.now().strftime(Metrics.CHAT_TIME_FORMAT),
+            "replay_enabled": replay_enabled,
+        })
+        entry.pop("raw_stream", None)
+        self._streaming_index = None
+        scrollbar = self._browser.verticalScrollBar()
+        was_at_bottom = scrollbar.maximum() - scrollbar.value() <= Metrics.CHAT_SCROLL_BOTTOM_THRESHOLD
+        self._render_entries()
+        if was_at_bottom:
+            QTimer.singleShot(0, self._scroll_to_bottom)
+        else:
+            self._new_output.setVisible(True)
+
+    def discard_streaming_message(self) -> None:
+        """Remove an incomplete streaming entry (e.g. on cancel or error)."""
+        if self._streaming_index is None:
+            return
+        idx = self._streaming_index
+        self._streaming_index = None
+        if 0 <= idx < len(self._entries):
+            self._entries.pop(idx)
+            self._render_entries()
 
     def add_message(
         self,

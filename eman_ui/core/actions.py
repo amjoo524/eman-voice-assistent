@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QApplication
 
 from core.settings_store import SettingsStore
 from core.intents import IntentMatch, detect_script_language, match_intent, normalize_text
+from core.memory_store import MemoryStore
 from core.reply_templates import reply as command_reply
 from core.strings_en import tr_key
 
@@ -47,6 +48,7 @@ _APP_MAP: dict[str, tuple[str, str]] = {
     "taskmgr": ("Task Manager", "taskmgr.exe"),
     "task manager": ("Task Manager", "taskmgr.exe"),
     "spotify": ("Spotify", "spotify:"),
+    "whatsapp": ("WhatsApp", "whatsapp:"),
 }
 
 _FOLDER_MAP: dict[str, tuple[str, Path]] = {
@@ -69,6 +71,7 @@ class ActionOutcome:
     is_error: bool = False
     confirm_label: str = ""
     confirm_callback: Callable[[], str] | None = None
+    payload: dict[str, str] | None = None
 
 
 def extract_action_tag(text: str) -> tuple[str, str | None, dict[str, str]]:
@@ -92,8 +95,15 @@ def extract_action_tag(text: str) -> tuple[str, str | None, dict[str, str]]:
 class ActionRouter:
     """Matches natural-language system commands and executes them safely on Windows."""
 
-    def __init__(self, store: SettingsStore, project_root: Path | None = None) -> None:
+    def __init__(
+        self,
+        store: SettingsStore,
+        project_root: Path | None = None,
+        memory_store: MemoryStore | None = None,
+    ) -> None:
+        super().__init__() if False else None
         self._store = store
+        self._memory_store = memory_store
         self._project_root = project_root or Path(__file__).resolve().parent.parent
         self._config_path = self._project_root / "config" / "local_commands.json"
         self._log_path = self._project_root / "logs" / "actions.log"
@@ -162,14 +172,36 @@ class ActionRouter:
             memory = f"{psutil.virtual_memory().percent:.0f}" if psutil is not None else "not measured"
             outcome = ActionOutcome(True, command_reply(language, "system_status", cpu=cpu, memory=memory))
         elif name == "show_tasks":
+            items: list[str] = []
+            if self._memory_store is not None:
+                for mem in self._memory_store.list_memories(limit=10):
+                    if mem.content not in items:
+                        items.append(mem.content)
             notes = self._store.notes.strip()
             if notes:
-                lines = [line.strip(" -•") for line in notes.splitlines() if line.strip()]
-                outcome = ActionOutcome(True, command_reply(language, "show_tasks", value="; ".join(lines[:4])))
+                for line in notes.splitlines():
+                    clean_line = line.strip(" -•")
+                    if clean_line and clean_line not in items:
+                        items.append(clean_line)
+            if items:
+                outcome = ActionOutcome(True, command_reply(language, "show_tasks", value="; ".join(items[:6])))
             else:
                 outcome = ActionOutcome(True, command_reply(language, "not_found"))
         elif name == "remember_note":
-            outcome = ActionOutcome(True, command_reply(language, "remember_stub"))
+            if not getattr(self._store, "memory_enabled", True):
+                outcome = ActionOutcome(True, command_reply(language, "remember_disabled"))
+            else:
+                note_text = self._extract_remember_text(self._last_message)
+                if not note_text:
+                    outcome = ActionOutcome(True, command_reply(language, "remember_empty"))
+                else:
+                    if self._memory_store is not None:
+                        self._memory_store.add_memory(note_text, kind="note")
+                    if hasattr(self._store, "set_notes"):
+                        existing = self._store.notes.strip()
+                        updated = f"{existing}\n- {note_text}".strip() if existing else f"- {note_text}"
+                        self._store.set_notes(updated)
+                    outcome = ActionOutcome(True, command_reply(language, "remember_saved", value=note_text))
         elif name == "delete_folder_demo":
             outcome = self._confirm_delete(self._delete_target(self._last_message))
             if outcome.is_error and not self._store.get_permission("files"):
@@ -178,10 +210,43 @@ class ActionRouter:
             outcome = self._confirm_power(slots.get("action") == "restart")
             if outcome.is_error and not self._store.get_permission("system_control"):
                 outcome = ActionOutcome(True, command_reply(language, "permission_system"), is_error=True)
+        elif name == "whatsapp_send":
+            outcome = self._prepare_whatsapp(slots.get("to", ""), slots.get("message", ""), language)
+        elif name == "whatsapp_cancel":
+            outcome = ActionOutcome(True, "WhatsApp message cancel kar diya.", payload={"kind": "whatsapp_cancel"})
+        elif name in {
+            "whatsapp_open_chat",
+            "whatsapp_unread",
+            "whatsapp_read",
+            "whatsapp_stop_reading",
+            "whatsapp_file",
+            "whatsapp_reminder_add",
+            "whatsapp_reminder_list",
+            "whatsapp_reminder_cancel",
+            "whatsapp_schedule_add",
+        }:
+            if name != "whatsapp_stop_reading" and not self._store.get_permission("apps_access"):
+                outcome = ActionOutcome(True, command_reply(language, "permission_apps"), is_error=True)
+            else:
+                outcome = ActionOutcome(
+                    True,
+                    "",
+                    payload={"kind": name, **slots},
+                )
         else:
             outcome = ActionOutcome(False)
         self._log_action(name, slots, outcome.reply or ("confirmation requested" if outcome.confirm_callback else "handled"))
         return outcome
+
+    @staticmethod
+    def _extract_remember_text(raw: str) -> str:
+        text = raw.strip()
+        pattern = re.compile(
+            r"^(?:hey\s+eman|eman|ایمان|ईमान)?[\s,،:]*?(?:please\s+)?(?:remember\s+that|remember|yaad\s+rakho\s+ke|yaad\s+rakho\s+k|yaad\s+rakho|یاد\s+رکھو\s+کہ|یاد\s+رکھو|याद\s+रखो\s+कि|याद\s+रखो)\b[\s,،:]*",
+            re.IGNORECASE,
+        )
+        cleaned = pattern.sub("", text).strip(" .۔")
+        return cleaned
 
     @staticmethod
     def _localize_volume(outcome: ActionOutcome, language: str, key: str) -> ActionOutcome:
@@ -280,11 +345,36 @@ class ActionRouter:
             return self._confirm_power(params.get("mode", "shutdown").lower() == "restart")
         if name == "DELETE":
             return self._confirm_delete(params.get("target", ""))
+        if name == "WHATSAPP_SEND":
+            return self._prepare_whatsapp(params.get("to", ""), params.get("message", ""), "english")
         return ActionOutcome(handled=False)
 
     # ------------------------------------------------------------------
     # Action implementations
     # ------------------------------------------------------------------
+
+    def _prepare_whatsapp(self, recipient: str, message: str, language: str) -> ActionOutcome:
+        if not self._store.get_permission("apps_access"):
+            return ActionOutcome(True, command_reply(language, "permission_apps"), is_error=True)
+        clean_to = recipient.strip()
+        clean_msg = message.strip()
+        if not clean_to:
+            return ActionOutcome(
+                True,
+                "Kis contact ko WhatsApp message bhejna hai?",
+                payload={"kind": "whatsapp_need_recipient", "message": clean_msg},
+            )
+        if not clean_msg:
+            return ActionOutcome(
+                True,
+                f"{clean_to} ko kya message bhejna hai?",
+                payload={"kind": "whatsapp_need_message", "to": clean_to},
+            )
+        return ActionOutcome(
+            True,
+            f"{clean_to} ke liye WhatsApp chat aur message tayyar kar raha hoon...",
+            payload={"kind": "whatsapp_send", "to": clean_to, "message": clean_msg},
+        )
 
     def _play_local_song(self, query: str = "", music_dir: str | None = None) -> ActionOutcome:
         if not self._store.get_permission("files"):

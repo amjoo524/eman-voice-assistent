@@ -87,6 +87,7 @@ class ConfirmOverlay(QWidget):
         action_row.addWidget(folder_ico)
 
         self._action_lbl = QLabel(tr_key("confirm.default_action"), self._card)
+        self._action_lbl.setWordWrap(True)
         self._action_lbl.setFont(app_font(Metrics.SETTINGS_TEXT_PX))
         self._action_lbl.setStyleSheet(f"color: {Colors.TEXT};")
         action_row.addWidget(self._action_lbl)

@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 
 from core.state_machine import AssistantMode, AssistantState
 from core.strings_en import LANGUAGES, tr_key
-from theme.theme import Colors, Fonts, Metrics, app_font, hud_font, qcolor
+from theme.theme import Colors, Fonts, Metrics, app_font, chamfer_path, hud_font, qcolor
 from widgets.icons import svg_icon, svg_pixmap
 from widgets.panels import Card, Pill
 
@@ -151,44 +151,104 @@ class TitleBar(Card):
 
 
 class NavigationCard(QPushButton):
-    """Accessible left navigation card with hover/focus states."""
+    """Compact chamfered navigation card with accent color and right-edge port dot."""
 
-    def __init__(self, label: str, subtitle: str, icon_name: str, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        label: str,
+        subtitle: str,
+        icon_name: str,
+        parent: QWidget | None = None,
+        *,
+        accent_color: str = Colors.CYAN,
+    ) -> None:
         super().__init__(parent)
+        self._accent = accent_color
+        self._hovered = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMinimumHeight(Metrics.NAV_CARD_HEIGHT)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setStyleSheet(
-            f"QPushButton {{ color: {Colors.CYAN}; background: {Colors.SURFACE}; "
-            f"border: {Metrics.PANEL_BORDER}px solid {Colors.CYAN}; border-radius: {Metrics.PANEL_RADIUS}px; "
-            f"text-align: left; }}"
-            f"QPushButton:hover {{ background: {Colors.SURFACE_ALT}; }}"
-            f"QPushButton:focus {{ border: {Metrics.FOCUS_BORDER}px solid {Colors.ICE_BLUE}; }}"
-        )
+        self.setMinimumWidth(Metrics.NAV_CARD_MIN_WIDTH)
+        self.setMaximumWidth(Metrics.NAV_CARD_MAX_WIDTH)
+        self.setFixedHeight(Metrics.NAV_CARD_HEIGHT)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setStyleSheet("QPushButton { background: transparent; border: none; text-align: left; }")
+
         row = QHBoxLayout(self)
-        row.setContentsMargins(Metrics.NAV_PADDING_X, Metrics.NAV_PADDING_Y, Metrics.NAV_PADDING_X, Metrics.NAV_PADDING_Y)
+        row.setContentsMargins(Metrics.NAV_PADDING_X, Metrics.NAV_PADDING_Y, Metrics.NAV_PADDING_X + 10, Metrics.NAV_PADDING_Y)
         row.setSpacing(Metrics.NAV_GAP)
-        icon = QLabel(self)
-        icon.setPixmap(svg_pixmap(icon_name, Colors.CYAN, size=Metrics.NAV_ICON_PX))
-        row.addWidget(icon)
+
+        icon_box = QLabel(self)
+        icon_box.setFixedSize(32, 32)
+        icon_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_box.setStyleSheet(
+            f"background: rgba(255, 255, 255, 0.04); "
+            f"border: 1px solid {qcolor(accent_color, 95).name(QColor.NameFormat.HexArgb)}; "
+            f"border-radius: 7px;"
+        )
+        icon_box.setPixmap(svg_pixmap(icon_name, accent_color, size=Metrics.NAV_ICON_PX))
+        row.addWidget(icon_box)
+
         text_col = QVBoxLayout()
         text_col.setSpacing(Metrics.NAV_TEXT_GAP)
-        self.title_label = QLabel(label, self)
+        self.title_label = QLabel(label.upper(), self)
         self.title_label.setFont(app_font(Metrics.NAV_TITLE_PX, weight=QFont.Weight.Bold))
-        self.title_label.setStyleSheet(f"color: {Colors.CYAN};")
+        self.title_label.setStyleSheet(f"color: {Colors.TEXT}; letter-spacing: 1.0px; background: transparent;")
         self.subtitle_label = QLabel(subtitle, self)
         self.subtitle_label.setFont(app_font(Metrics.NAV_BODY_PX))
-        self.subtitle_label.setStyleSheet(f"color: {Colors.ICE_BLUE};")
+        self.subtitle_label.setStyleSheet(f"color: {Colors.ICE_BLUE}; background: transparent;")
+        self.subtitle_label.setVisible(False)
         text_col.addWidget(self.title_label)
         text_col.addWidget(self.subtitle_label)
         row.addLayout(text_col, stretch=1)
-        chevron = QLabel(self)
-        chevron.setPixmap(svg_pixmap("chevron_right", Colors.CYAN, size=Metrics.NAV_CHEVRON_PX))
-        row.addWidget(chevron)
+
+    @property
+    def accent_color(self) -> str:
+        return self._accent
 
     def set_subtitle_visible(self, visible: bool) -> None:
         self.subtitle_label.setVisible(visible)
+
+    def enterEvent(self, event: QEvent) -> None:  # noqa: N802
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event: object) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(1.5, 1.5, -5.5, -1.5)
+        path = chamfer_path(rect, Metrics.CHAMFER_SM)
+
+        grad = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.top())
+        left_alpha = 52 if self._hovered else 32
+        grad.setColorAt(0.0, qcolor(self._accent, left_alpha))
+        grad.setColorAt(0.55, qcolor(Colors.SURFACE_ALT, 235))
+        grad.setColorAt(1.0, qcolor(Colors.SURFACE, 240))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(grad)
+        painter.drawPath(path)
+
+        border_color = Colors.ICE_BLUE if self.hasFocus() else self._accent
+        border_alpha = 220 if (self._hovered or self.hasFocus()) else 125
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(qcolor(border_color, border_alpha), 1.5))
+        painter.drawPath(path)
+
+        # Right-edge glowing port dot where the circuit wire connects
+        port_x = rect.right()
+        port_y = rect.center().y()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(qcolor(self._accent, 75))
+        painter.drawEllipse(QPoint(int(port_x), int(port_y)), 5, 5)
+        painter.setBrush(qcolor(self._accent, 245))
+        painter.drawEllipse(QPoint(int(port_x), int(port_y)), 2, 2)
+        painter.end()
 
 
 class StatePill(Pill):

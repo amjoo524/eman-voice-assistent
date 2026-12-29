@@ -21,6 +21,7 @@ class SettingsStore(QObject):
     hologram_mode_changed = Signal(bool)
     center_display_changed = Signal(str)
     permission_changed = Signal(str, bool)
+    memory_enabled_changed = Signal(bool)
     voice_settings_changed = Signal()
 
     def __init__(self, json_path: Path, parent: QObject | None = None) -> None:
@@ -38,6 +39,8 @@ class SettingsStore(QObject):
             "hologram_mode": True,
             "center_display": "portrait",
             "notes": "",
+            "memory_enabled": True,
+            "whatsapp_confirm_before_send": True,
             "permissions": {
                 "microphone": False,
                 "files": False,
@@ -196,6 +199,26 @@ class SettingsStore(QObject):
         perms[key] = enabled
         self.save()
         self.permission_changed.emit(key, enabled)
+
+    @property
+    def memory_enabled(self) -> bool:
+        return bool(self._data.get("memory_enabled", True))
+
+    def set_memory_enabled(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled == self.memory_enabled:
+            return
+        self._data["memory_enabled"] = enabled
+        self.save()
+        self.memory_enabled_changed.emit(enabled)
+
+    @property
+    def whatsapp_confirm_before_send(self) -> bool:
+        return bool(self._data.get("whatsapp_confirm_before_send", True))
+
+    def set_whatsapp_confirm_before_send(self, enabled: bool) -> None:
+        self._data["whatsapp_confirm_before_send"] = bool(enabled)
+        self.save()
 
     @property
     def notes(self) -> str:

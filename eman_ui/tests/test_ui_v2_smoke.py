@@ -63,6 +63,7 @@ class _BrainStub(QObject):
     error_occurred = Signal(str)
     request_cancelled = Signal()
     first_chunk = Signal(str)
+    chunk_received = Signal(str)
     retry_occurred = Signal(int, int, float)
 
     def __init__(self, _root: Path, parent: QObject | None = None) -> None:
@@ -77,6 +78,9 @@ class _BrainStub(QObject):
         return
 
     def cancel_current(self) -> None:
+        return
+
+    def shutdown(self) -> None:
         return
 
     def generate_reply(self, *_args: object) -> None:
@@ -115,7 +119,7 @@ class _SttStub(QObject):
         super().__init__(kwargs.get("parent"))
 
     def __getattr__(self, name: str) -> object:
-        if name.startswith(("set_", "start_", "stop_")) or name == "cancel":
+        if name.startswith(("set_", "start_", "stop_")) or name in {"cancel", "shutdown"}:
             return lambda *_args, **_kwargs: None
         raise AttributeError(name)
 
@@ -141,6 +145,7 @@ class MainWindowSmokeTests(unittest.TestCase):
             (main_window_module, "ChatStore", chat_factory),
             (main_window_module, "GeminiBackend", _BrainStub),
             (main_window_module, "ElevenLabsTTS", _ProviderStub),
+            (main_window_module, "VoiceTTS", _ProviderStub),
             (main_window_module, "AudioInputHub", _AudioHubStub),
             (main_window_module, "VoiceSTT", _SttStub),
             (main_window_module, "WakeWordService", _WakeStub),
@@ -198,9 +203,9 @@ class MainWindowSmokeTests(unittest.TestCase):
             app.processEvents()
             reference = {
                 "title": (15, 15, 1505, 66),
-                "nav": (15, 111, 355, 100),
-                "center": (391, 105, 586, 545),
-                "status": (486, 572, 397, 61),
+                "nav": (344, 252, 228, 54),
+                "center": (660, 244, 310, 275),
+                "status": (717, 469, 196, 38),
                 "world": (15, 665, 962, 212),
                 "chat": (991, 105, 529, 782),
                 "suggestions": (15, 898, 1505, 86),

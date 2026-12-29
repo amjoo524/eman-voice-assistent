@@ -12,7 +12,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Signal
 
 from core.audio_hub import AudioInputHub
-from core.voice_stt import get_shared_whisper_model, normalize_audio
+from core.voice_stt import _TRANSCRIBE_LOCK, get_shared_whisper_model, normalize_audio
 
 try:
     import sounddevice as sd
@@ -233,7 +233,7 @@ class WakeWordService(QObject):
             with self._utterance_lock:
                 raw_audio = self._pending_audio
                 self._pending_audio = None
-            if raw_audio is None:
+            if raw_audio is None or raw_audio.size < int(self.SAMPLE_RATE * 0.25):
                 continue
 
             if (time.monotonic() - self._last_wake_time) < self.COOLDOWN_SEC:
@@ -243,17 +243,23 @@ class WakeWordService(QObject):
             if model is None:
                 continue
 
+            if not _TRANSCRIBE_LOCK.acquire(blocking=False):
+                continue
             try:
                 audio = normalize_audio(raw_audio)
                 segments, _info = model.transcribe(
                     audio,
                     beam_size=1,
-                    vad_filter=False,
+                    temperature=0.0,
+                    vad_filter=True,
+                    condition_on_previous_text=False,
                     initial_prompt="Eman, Hey Eman.",
                 )
                 text = " ".join(seg.text.strip() for seg in segments).strip()
             except Exception:  # noqa: BLE001
                 continue
+            finally:
+                _TRANSCRIBE_LOCK.release()
 
             if not text or not self._running or self._paused:
                 continue

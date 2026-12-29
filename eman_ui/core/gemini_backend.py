@@ -38,7 +38,8 @@ SYSTEM_INSTRUCTION = (
     "- Take a screenshot: [[ACTION:SCREENSHOT]]\n"
     "- Lock PC: [[ACTION:LOCK_PC]]\n"
     "- Shutdown or restart PC: [[ACTION:POWER|mode=<shutdown|restart>]]\n"
-    "- Delete a file or folder: [[ACTION:DELETE|target=<name>]]"
+    "- Delete a file or folder: [[ACTION:DELETE|target=<name>]]\n"
+    "- Send a WhatsApp message: [[ACTION:WHATSAPP_SEND|to=<recipient>|message=<text>]]"
 )
 
 DEFAULT_MODEL = "gemini-3.8-flash"
@@ -61,6 +62,7 @@ class _WorkerSignals(QObject):
     failed = Signal(str)
     cancelled = Signal()
     first_chunk = Signal()
+    chunk_received = Signal(str)
     retry = Signal(str)
 
 
@@ -155,6 +157,7 @@ class _GeminiWorker(QRunnable):
                         t_first_byte - t_start,
                     )
                     self.signals.first_chunk.emit()
+                self.signals.chunk_received.emit(chunk_text)
                 parts.append(chunk_text)
 
         t_end = time.monotonic()
@@ -501,6 +504,7 @@ class GeminiBackend(BrainBackend):
                 handler.setFormatter(
                     logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
                 )
+                handler._eman_owned = True  # type: ignore[attr-defined]
                 logger.addHandler(handler)
             except OSError:
                 pass
@@ -558,6 +562,36 @@ class GeminiBackend(BrainBackend):
         if self._active_worker is not None:
             self._active_worker.cancel()
 
+    @staticmethod
+    def _close_log_handlers() -> None:
+        """Close and remove file handlers attached by GeminiBackend."""
+        logger = logging.getLogger("eman.gemini_backend")
+        for handler in list(logger.handlers):
+            if getattr(handler, "_eman_owned", False) or isinstance(handler, logging.FileHandler):
+                logger.removeHandler(handler)
+                handler.close()
+        try:
+            import google.genai._api_client as sdk_api_client
+
+            sdk_logger = sdk_api_client.logger
+            for handler in list(sdk_logger.handlers):
+                if getattr(handler, "_eman_safe_retry", False):
+                    sdk_logger.removeHandler(handler)
+                    handler.close()
+        except (ImportError, AttributeError):
+            pass
+
+    def shutdown(self) -> None:
+        """Cancel active requests, close the Gemini client, and release log file handles."""
+        self.cancel_current()
+        if self._client is not None:
+            try:
+                self._client.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._client = None
+        self._close_log_handlers()
+
     def generate_reply(self, messages: list[dict[str, str]], language: str) -> None:
         """Enqueue a Gemini request; runs strictly one request at a time in FIFO order."""
         if not self.has_api_key():
@@ -610,6 +644,7 @@ class GeminiBackend(BrainBackend):
             lambda w=worker: self._on_worker_done(w, cancelled=True)
         )
         worker.signals.first_chunk.connect(self.first_chunk.emit)
+        worker.signals.chunk_received.connect(self.chunk_received.emit)
         worker.signals.retry.connect(self.retry_occurred.emit)
         QThreadPool.globalInstance().start(worker)
 

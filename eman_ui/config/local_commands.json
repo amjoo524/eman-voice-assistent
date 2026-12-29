@@ -17,7 +17,8 @@
     "vscode": ["vscode", "vs code", "visual studio code"],
     "settings": ["settings", "windows settings"],
     "taskmgr": ["taskmgr", "task manager"],
-    "spotify": ["spotify"]
+    "spotify": ["spotify"],
+    "whatsapp": ["whatsapp", "whats app", "واٹس ایپ", "व्हाट्सएप"]
   },
   "folders": {
     "music": ["music", "موسیقی", "گانے", "संगीत"],

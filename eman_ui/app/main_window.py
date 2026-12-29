@@ -12,15 +12,18 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QKeySequence, QPainter, QPainterPath, QPen, QResizeEvent, QShortcut
 from PySide6.QtWidgets import (
+    QFileDialog,
     QHBoxLayout,
     QGridLayout,
     QMainWindow,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from app.confirm_overlay import ConfirmOverlay
+from app.memory_panel import MemoryPanel
 from app.mini_widget import FloatingMiniWidget
 from app.settings_panel import SettingsPanel
 from core.actions import ActionRouter, extract_action_tag
@@ -30,12 +33,16 @@ from core.connectivity import check_internet_async
 from core.elevenlabs_tts import ElevenLabsTTS, is_mock_tts_enabled
 from core.gemini_backend import GeminiBackend, is_mock_brain_enabled
 from core.latency import MessageLatency
+from core.memory_store import MemoryStore
 from core.mock_backend import MockBackend
 from core.settings_store import SettingsStore
 from core.state_machine import AssistantMode, AssistantState, StateMachine
 from core.strings_en import tr_key
 from core.tts_provider import NullTTS, TTSProvider
-from core.voice_stt import VoiceSTT
+from core.voice_stt import VoiceSTT, _close_stt_log_handlers
+from core.voice_tts import VoiceTTS
+from core.whatsapp_service import WhatsAppController
+from core.whatsapp_store import WhatsAppStore, parse_reminder_datetime
 from core.wake_word import WakeWordService, play_wake_chime
 from theme.theme import Colors, Metrics, chamfer_path, qcolor
 from widgets.chat_panel import ChatPanel
@@ -64,6 +71,124 @@ class _CenterHoloFrame(Card):
             Metrics.CENTER_INSET_X, Metrics.CENTER_INSET_Y,
         )
         layout.addWidget(child)
+
+
+class _VoiceHubContainer(QWidget):
+    """Hosts the 4 compact nav nodes, short animated circuit wires, and compact voice box."""
+
+    def __init__(
+        self,
+        nav_widget: QWidget,
+        nodes: list[NavigationCard],
+        center_host: QWidget,
+        holo_frame: QWidget,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._nodes = nodes
+        self._holo_frame = holo_frame
+        self._pulse_phase = 0.0
+        self._pulse_step = 0.016
+        self._is_active = False
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addStretch(1)
+        layout.addWidget(nav_widget, alignment=Qt.AlignmentFlag.AlignVCenter)
+        layout.addSpacing(88)
+        layout.addWidget(center_host, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        self._pulse_timer = QTimer(self)
+        self._pulse_timer.setInterval(33)
+        self._pulse_timer.timeout.connect(self._advance_pulse)
+        self._pulse_timer.start()
+
+    def set_assistant_state(self, state: AssistantState) -> None:
+        self._is_active = state in (
+            AssistantState.LISTENING,
+            AssistantState.THINKING,
+            AssistantState.SPEAKING,
+        )
+        self._pulse_step = 0.030 if self._is_active else 0.016
+
+    def stop_animation(self) -> None:
+        self._pulse_timer.stop()
+
+    def _advance_pulse(self) -> None:
+        self._pulse_phase = (self._pulse_phase + self._pulse_step) % 1.0
+        if self.isVisible():
+            self.update()
+
+    def paintEvent(self, event: object) -> None:  # noqa: N802
+        if not self._nodes or not self._holo_frame.isVisible():
+            return
+        frame_tl = self._holo_frame.mapTo(self, self._holo_frame.rect().topLeft())
+        frame_x = float(frame_tl.x()) + 2.0
+        frame_cy = float(frame_tl.y()) + self._holo_frame.height() / 2.0
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        offsets = (-12.0, -4.0, 4.0, 12.0)
+        for idx, card in enumerate(self._nodes):
+            if not card.isVisible():
+                continue
+            accent = getattr(card, "accent_color", Colors.CYAN)
+            start_pt = card.mapTo(self, QPointF(card.width() - 5.5, card.height() / 2.0))
+            sx, sy = float(start_pt.x()), float(start_pt.y())
+            ey = frame_cy + offsets[idx % len(offsets)]
+            ex = frame_x
+            gap = max(18.0, ex - sx)
+            dy = abs(ey - sy)
+            # Short 45-degree chamfered circuit trace matching the Stonic reference
+            diag = min(dy, gap * 0.45)
+            mid1_x = sx + (gap - diag) * 0.42
+            mid2_x = mid1_x + diag
+
+            path = QPainterPath(QPointF(sx, sy))
+            path.lineTo(mid1_x, sy)
+            path.lineTo(mid2_x, ey)
+            path.lineTo(ex, ey)
+
+            # Soft outer glow + crisp core trace
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(qcolor(accent, 42), 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.drawPath(path)
+            painter.setPen(QPen(qcolor(accent, 210), 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.drawPath(path)
+
+            # Animated electric current pulse traveling from card -> voice box
+            t_head = (self._pulse_phase + idx * 0.23) % 1.0
+            for tail_idx, (offset_t, radius, alpha) in enumerate(((0.08, 1.8, 90), (0.04, 2.4, 155), (0.0, 3.2, 245))):
+                t = max(0.0, min(1.0, t_head - offset_t))
+                pt = path.pointAtPercent(t)
+                painter.setPen(Qt.PenStyle.NoPen)
+                if tail_idx == 2:
+                    halo_alpha = 135 if self._is_active else 95
+                    painter.setBrush(qcolor(accent, halo_alpha))
+                    painter.drawEllipse(pt, 5.5, 5.5)
+                    painter.setBrush(qcolor("#FFFFFF", 235))
+                    painter.drawEllipse(pt, 2.0, 2.0)
+                else:
+                    painter.setBrush(qcolor(accent, alpha))
+                    painter.drawEllipse(pt, radius, radius)
+
+            # Glowing junction dot on the horizontal segment and at the box port
+            dot_x = sx + (mid1_x - sx) * 0.55
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(qcolor(accent, 85))
+            painter.drawEllipse(QPointF(dot_x, sy), 3.0, 3.0)
+            painter.setBrush(qcolor(accent, 240))
+            painter.drawEllipse(QPointF(dot_x, sy), 1.4, 1.4)
+
+            painter.setBrush(qcolor(accent, 90))
+            painter.drawEllipse(QPointF(ex, ey), 3.6, 3.6)
+            painter.setBrush(qcolor(accent, 245))
+            painter.drawEllipse(QPointF(ex, ey), 1.6, 1.6)
+
+        painter.end()
 
 
 class MainWindow(QMainWindow):
@@ -95,11 +220,27 @@ class MainWindow(QMainWindow):
         self.audio_hub = AudioInputHub()
         self.stt = VoiceSTT(audio_hub=self.audio_hub, parent=self)
         self._elevenlabs_tts = ElevenLabsTTS(self._base_dir, self)
+        self._offline_tts = VoiceTTS(self)
         self.tts: TTSProvider = (
-            self._elevenlabs_tts if self._elevenlabs_tts.is_available else NullTTS(self)
+            self._elevenlabs_tts
+            if self._elevenlabs_tts.is_available
+            else (self._offline_tts if self._offline_tts.is_available else NullTTS(self))
         )
         self.wake_word = WakeWordService(audio_hub=self.audio_hub, parent=self)
-        self.actions = ActionRouter(self.settings_store)
+        self.memory_store = MemoryStore(self._base_dir / "memory.db")
+        self.whatsapp_store = WhatsAppStore(self._base_dir / "whatsapp.db")
+        self.actions = ActionRouter(self.settings_store, memory_store=self.memory_store)
+        self.whatsapp = WhatsAppController(
+            log_path=self._base_dir / "logs" / "eman.log",
+            store=self.whatsapp_store,
+            parent=self,
+        )
+        self._pending_whatsapp_to: str = ""
+        self._pending_whatsapp_msg: str = ""
+        self._pending_whatsapp_need_recipient: bool = False
+        self._pending_whatsapp_ambiguous: tuple[list[str], str, str] | None = None
+        self._last_whatsapp_contact: str = ""
+        self._pending_whatsapp_file_to: str = ""
         self._wake_count = 0
         self._last_wake_score = 0.0
         self._pending_confirm_cb = None
@@ -181,24 +322,26 @@ class MainWindow(QMainWindow):
         nav_layout = QVBoxLayout(nav)
         self._nav_layout = nav_layout
         nav_layout.setContentsMargins(0, 0, 0, 0)
-        nav_layout.setSpacing(Metrics.NAV_VERTICAL_GAP)
+        nav_layout.setSpacing(Metrics.NAV_REGULAR_GAP)
         self._node_memory = NavigationCard(
-            tr_key("nav.memory"), tr_key("nav.memory.subtitle"), "brain", nav
+            tr_key("nav.memory"), tr_key("nav.memory.subtitle"), "brain", nav,
+            accent_color=Colors.CYAN,
         )
         self._node_skills = NavigationCard(
-            tr_key("nav.skills"), tr_key("nav.skills.subtitle"), "code", nav
+            tr_key("nav.skills"), tr_key("nav.skills.subtitle"), "code", nav,
+            accent_color=Colors.GREEN,
         )
         self._node_character = NavigationCard(
-            tr_key("nav.character"), tr_key("nav.character.subtitle"), "user", nav
+            tr_key("nav.character"), tr_key("nav.character.subtitle"), "user", nav,
+            accent_color=Colors.RED,
         )
         self._node_settings = NavigationCard(
-            tr_key("nav.settings"), tr_key("nav.settings.subtitle"), "gear", nav
+            tr_key("nav.settings"), tr_key("nav.settings.subtitle"), "gear", nav,
+            accent_color=Colors.ICE_BLUE,
         )
         self._nodes = [self._node_memory, self._node_skills, self._node_character, self._node_settings]
         for card in self._nodes:
             nav_layout.addWidget(card)
-        nav_layout.addStretch(1)
-        body_grid.addWidget(nav, 0, 0)
 
         self._center_stack = QStackedWidget(body)
         self.portrait_widget = PortraitWidget(self._assets_dir / "portrait.png", self._center_stack)
@@ -223,7 +366,11 @@ class MainWindow(QMainWindow):
         center_overlay.addWidget(status_wrap, 0, 0, alignment=Qt.AlignmentFlag.AlignBottom)
         center_host = QWidget(body)
         center_host.setLayout(center_overlay)
-        body_grid.addWidget(center_host, 0, 1)
+        center_host.setFixedSize(310, 275)
+        center_host.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+        self._voice_hub = _VoiceHubContainer(nav, self._nodes, center_host, self._holo_frame, body)
+        body_grid.addWidget(self._voice_hub, 0, 0, 1, 2)
 
         self.chat_panel = ChatPanel(body)
         self.chat_panel.send_text.connect(self._on_user_send)
@@ -258,9 +405,10 @@ class MainWindow(QMainWindow):
         self._node_settings.clicked.connect(self.settings_panel.open_panel)
         self.title_bar.gear_clicked.connect(self.settings_panel.open_panel)
         self.coming_soon_panel = ComingSoonPanel(self)
-        self._node_memory.clicked.connect(
-            lambda: self.coming_soon_panel.open_for(tr_key("nav.memory"))
+        self.memory_panel = MemoryPanel(
+            self.settings_store, self.memory_store, self.chat_store, parent=self
         )
+        self._node_memory.clicked.connect(self.memory_panel.open_panel)
         self._node_skills.clicked.connect(
             lambda: self.coming_soon_panel.open_for(tr_key("nav.skills"))
         )
@@ -279,6 +427,22 @@ class MainWindow(QMainWindow):
         self.backend.confirm_requested.connect(self.confirm_overlay.open_confirm)
         self.confirm_overlay.confirmed.connect(self._on_confirm_accepted)
         self.confirm_overlay.cancelled.connect(self._on_confirm_cancelled)
+
+        self.whatsapp.status_changed.connect(self._on_whatsapp_status)
+        self.whatsapp.ready_to_confirm.connect(self._on_whatsapp_ready_to_confirm)
+        self.whatsapp.ambiguous_contacts.connect(self._on_whatsapp_ambiguous)
+        self.whatsapp.message_sent.connect(self._on_whatsapp_sent)
+        self.whatsapp.chat_opened.connect(self._on_whatsapp_chat_opened)
+        self.whatsapp.unread_fetched.connect(self._on_whatsapp_unread_fetched)
+        self.whatsapp.messages_read.connect(self._on_whatsapp_messages_read)
+        self.whatsapp.file_ready_to_confirm.connect(self._on_whatsapp_file_ready)
+        self.whatsapp.cancelled.connect(self._on_whatsapp_cancelled)
+        self.whatsapp.failed.connect(self._on_brain_error)
+
+        self._wa_reminder_timer = QTimer(self)
+        self._wa_reminder_timer.setInterval(15000)
+        self._wa_reminder_timer.timeout.connect(self._check_whatsapp_reminders_and_schedules)
+        self._wa_reminder_timer.start()
 
         # 5. Floating Mini Widget + Docked Orb
         self.mini_widget = FloatingMiniWidget(
@@ -319,6 +483,7 @@ class MainWindow(QMainWindow):
         self.brain.error_occurred.connect(self._on_brain_error)
         self.brain.request_cancelled.connect(self._on_brain_cancelled)
         self.brain.first_chunk.connect(self._on_brain_first_chunk)
+        self.brain.chunk_received.connect(self._on_brain_chunk)
         self.brain.retry_occurred.connect(self._on_brain_retry)
 
         # Wire real Voice STT & TTS signals
@@ -341,14 +506,15 @@ class MainWindow(QMainWindow):
         )
         self.stt.error_occurred.connect(self._on_brain_error)
 
-        self.tts.speaking_started.connect(self._on_tts_started)
-        self.tts.speaking_finished.connect(self._on_tts_finished)
-        self.tts.audio_level_changed.connect(self.holo_figure.set_audio_level)
-        self.tts.audio_level_changed.connect(self.portrait_widget.set_audio_level)
-        self.tts.audio_level_changed.connect(self._on_tts_audio_latency)
-        self.tts.audio_level_changed.connect(self.simple_orb.set_audio_level)
-        self.tts.audio_level_changed.connect(self.mini_widget.holo_figure.set_audio_level)
-        self.tts.error_occurred.connect(self._on_tts_error)
+        for tts_provider in {self.tts, self._offline_tts}:
+            tts_provider.speaking_started.connect(self._on_tts_started)
+            tts_provider.speaking_finished.connect(self._on_tts_finished)
+            tts_provider.audio_level_changed.connect(self.holo_figure.set_audio_level)
+            tts_provider.audio_level_changed.connect(self.portrait_widget.set_audio_level)
+            tts_provider.audio_level_changed.connect(self._on_tts_audio_latency)
+            tts_provider.audio_level_changed.connect(self.simple_orb.set_audio_level)
+            tts_provider.audio_level_changed.connect(self.mini_widget.holo_figure.set_audio_level)
+            tts_provider.error_occurred.connect(self._on_tts_error)
         self.tts.usage_updated.connect(self.settings_panel.set_tts_usage)
         self.tts.urdu_fallback_changed.connect(self.settings_panel.set_urdu_fallback)
 
@@ -538,6 +704,32 @@ class MainWindow(QMainWindow):
         )
         self.mini_widget.set_transcript(clean)
 
+        # Handle pending WhatsApp follow-up (disambiguation, missing recipient, or missing message body)
+        if self._pending_whatsapp_ambiguous is not None and not clean.lower().startswith(("cancel", "ruko")):
+            candidates, pending_msg, orig_query = self._pending_whatsapp_ambiguous
+            self._pending_whatsapp_ambiguous = None
+            chosen = self._resolve_numbered_choice(clean, candidates)
+            self._on_brain_reply(f"{chosen} ke liye WhatsApp message tayyar kar raha hoon...")
+            self.whatsapp.select_ambiguous_candidate(chosen, pending_msg, expected_recipient=orig_query)
+            return
+        if (self._pending_whatsapp_need_recipient or self._pending_whatsapp_msg) and not clean.lower().startswith(("cancel", "ruko")):
+            msg_body = self._pending_whatsapp_msg
+            self._pending_whatsapp_msg = ""
+            self._pending_whatsapp_need_recipient = False
+            if msg_body:
+                self._on_brain_reply(f"{clean} ke liye WhatsApp message tayyar kar raha hoon...")
+                self.whatsapp.prepare_message(clean, msg_body)
+            else:
+                self._pending_whatsapp_to = clean
+                self._on_brain_reply(f"{clean} ko kya message bhejna hai?")
+            return
+        if self._pending_whatsapp_to and not clean.lower().startswith(("cancel", "ruko")):
+            target = self._pending_whatsapp_to
+            self._pending_whatsapp_to = ""
+            self._on_brain_reply(f"{target} ke liye WhatsApp message tayyar kar raha hoon...")
+            self.whatsapp.prepare_message(target, clean)
+            return
+
         # Check local Windows system actions first
         outcome = self.actions.handle(clean)
         self.holo_figure.set_route_debug(self.actions.last_route)
@@ -545,17 +737,18 @@ class MainWindow(QMainWindow):
             self._reply_source = (
                 "notes" if "show_tasks" in self.actions.last_route.lower() else "local command"
             )
+            if self._handle_whatsapp_payload(outcome):
+                return
             if outcome.confirm_callback is not None:
                 self._pending_confirm_cb = outcome.confirm_callback
                 self.confirm_overlay.open_confirm(outcome.confirm_label)
             elif outcome.is_error:
                 self._on_brain_error(outcome.reply)
             else:
+                if "remember_note" in self.actions.last_route.lower():
+                    self.chat_panel.notes_panel.set_text(self.settings_store.notes)
                 self._on_brain_reply(outcome.reply)
             return
-
-        if self.settings_store.mode == AssistantMode.AUTO:
-            self._run_auto_probe()
 
         if not is_online:
             self._reply_source = "local brain"
@@ -586,7 +779,14 @@ class MainWindow(QMainWindow):
         self._log_particle_fps("brain request sent")
         self._pending_meta.append((lang_tag, is_online))
         self._brain_request_active = True
-        self.brain.generate_reply(self.chat_store.recent_context(limit=10), lang_tag)
+        self.chat_panel.begin_streaming_message(lang_tag, source=tr_key("chat.source.gemini"))
+        context = self.chat_store.recent_context(limit=10)
+        if self.settings_store.memory_enabled:
+            relevant = self.memory_store.retrieve_relevant(clean, limit=5)
+            if relevant:
+                mem_lines = "\n".join(f"- [{m.kind}] {m.content}" for m in relevant)
+                context.insert(0, {"role": "user", "text": f"Relevant saved user memories:\n{mem_lines}"})
+        self.brain.generate_reply(context, lang_tag)
 
     def _update_thinking_elapsed(self) -> None:
         if self._thinking_started_at is None:
@@ -611,6 +811,9 @@ class MainWindow(QMainWindow):
         if self._latency:
             self._latency.mark("brain_first")
 
+    def _on_brain_chunk(self, chunk: str) -> None:
+        self.chat_panel.append_streaming_chunk(chunk)
+
     def _on_brain_retry(self, reason: str) -> None:
         if self._latency:
             self._latency.retries += 1
@@ -632,6 +835,7 @@ class MainWindow(QMainWindow):
 
     def _on_brain_cancelled(self) -> None:
         self._brain_request_active = False
+        self.chat_panel.discard_streaming_message()
         if self._pending_meta:
             self._pending_meta.popleft()
         if not self._retry_after_cancel:
@@ -689,16 +893,38 @@ class MainWindow(QMainWindow):
         task.signals.done.connect(self.settings_panel.set_female_voices)
         QThreadPool.globalInstance().start(task)
 
+    def _is_any_tts_speaking(self) -> bool:
+        return self.tts.is_speaking or self._offline_tts.is_speaking
+
+    def _cancel_all_tts(self) -> None:
+        self.tts.cancel()
+        if self._offline_tts is not self.tts:
+            self._offline_tts.cancel()
+
+    def _speak_with_fallback(self, text: str, language: str, is_online: bool) -> bool:
+        self._cancel_all_tts()
+        if (is_online or is_mock_tts_enabled()) and self._elevenlabs_tts.is_available:
+            if self._elevenlabs_tts.speak(text, language):
+                return True
+        if self._offline_tts.is_available:
+            return self._offline_tts.speak(text, language)
+        return False
+
     def _on_voice_test(self) -> None:
-        if self.tts.is_speaking:
-            self.tts.cancel()
+        if self._is_any_tts_speaking():
+            self._cancel_all_tts()
             return
         if not self._is_tts_allowed():
             return
-        self.tts.speak(tr_key("tts.sample_text"), tr_key("lang.name.english"))
+        is_online = self.settings_store.mode == AssistantMode.ONLINE or (
+            self.settings_store.mode == AssistantMode.AUTO and self._auto_online_cache
+        )
+        self._speak_with_fallback(tr_key("tts.sample_text"), tr_key("lang.name.english"), is_online)
 
     def _is_tts_allowed(self) -> bool:
-        return self.settings_store.get_voice_replies(self._elevenlabs_tts.has_api_key)
+        return self.settings_store.get_voice_replies(
+            self._elevenlabs_tts.has_api_key or self._offline_tts.is_available
+        )
 
     def _on_tts_error(self, msg: str) -> None:
         self.chat_panel.add_message("eman", msg, tr_key("lang.name.english"), False, is_error=True)
@@ -763,8 +989,8 @@ class MainWindow(QMainWindow):
             self._sync_wake_pause()
 
     def _on_mic_toggled(self) -> None:
-        if self.tts.is_speaking:
-            self.tts.cancel()
+        if self._is_any_tts_speaking():
+            self._cancel_all_tts()
             self.state_machine.transition_to(AssistantState.READY, force=True)
             return
         if not self.settings_store.get_permission("microphone"):
@@ -790,7 +1016,7 @@ class MainWindow(QMainWindow):
         self._wake_count += 1
         self.holo_figure.set_wake_debug(self._last_wake_score, self._wake_count)
         self.wake_word.set_paused(True)
-        self.tts.cancel()
+        self._cancel_all_tts()
         self.stt.start_listening()
 
     def _on_wake_command(self, command: str) -> None:
@@ -803,7 +1029,7 @@ class MainWindow(QMainWindow):
         self._wake_count += 1
         self.holo_figure.set_wake_debug(self._last_wake_score, self._wake_count)
         self.wake_word.set_paused(True)
-        self.tts.cancel()
+        self._cancel_all_tts()
         self._on_user_send(command, speak_reply=True, from_voice=True)
 
     def _on_wake_score(self, score: float) -> None:
@@ -823,23 +1049,23 @@ class MainWindow(QMainWindow):
         self._speak_timer.stop()
         self._error_timer.stop()
         self.stt.cancel()
-        self.tts.cancel()
+        self._cancel_all_tts()
         self.backend.power_reset()
 
     def _on_replay_requested(self, text: str) -> None:
-        if self.tts.is_speaking:
-            self.tts.cancel()
+        if self._is_any_tts_speaking():
+            self._cancel_all_tts()
             return
         if not self._is_tts_allowed():
             return
-        is_offline = self.settings_store.mode == AssistantMode.OFFLINE or (
-            self.settings_store.mode == AssistantMode.AUTO and not self._auto_online_cache
+        is_online = self.settings_store.mode == AssistantMode.ONLINE or (
+            self.settings_store.mode == AssistantMode.AUTO and self._auto_online_cache
         )
-        if is_offline and not is_mock_tts_enabled():
-            self.chat_panel.add_message("eman", tr_key("tts.offline_note"), tr_key("lang.name.english"), False)
-            return
-        if not self.tts.speak(text, self._pending_lang):
-            self.backend.replay_message(text)
+        if not self._speak_with_fallback(text, self._pending_lang, is_online):
+            if not is_online and not is_mock_tts_enabled():
+                self.chat_panel.add_message("eman", tr_key("tts.offline_note"), tr_key("lang.name.english"), False)
+            else:
+                self.backend.replay_message(text)
 
     def _on_confirm_accepted(self) -> None:
         cb = self._pending_confirm_cb
@@ -848,7 +1074,215 @@ class MainWindow(QMainWindow):
             result = cb()
             self._on_brain_reply(result)
 
+    def _handle_whatsapp_payload(self, outcome) -> bool:
+        payload = getattr(outcome, "payload", None) or {}
+        kind = payload.get("kind", "")
+        if kind == "whatsapp_need_recipient":
+            self._pending_whatsapp_msg = payload.get("message", "")
+            self._pending_whatsapp_need_recipient = True
+            self._on_brain_reply(outcome.reply)
+            return True
+        if kind == "whatsapp_need_message":
+            self._pending_whatsapp_to = payload.get("to", "")
+            self._pending_whatsapp_need_recipient = False
+            self._on_brain_reply(outcome.reply)
+            return True
+        if kind == "whatsapp_send":
+            self._pending_whatsapp_to = ""
+            self._pending_whatsapp_msg = ""
+            self._pending_whatsapp_need_recipient = False
+            self._pending_whatsapp_ambiguous = None
+            self._on_brain_reply(outcome.reply)
+            self.whatsapp.prepare_message(payload.get("to", ""), payload.get("message", ""))
+            return True
+        if kind == "whatsapp_cancel":
+            self._pending_whatsapp_to = ""
+            self._pending_whatsapp_msg = ""
+            self._pending_whatsapp_need_recipient = False
+            self._pending_whatsapp_ambiguous = None
+            self.confirm_overlay.hide()
+            self._pending_confirm_cb = None
+            self.whatsapp.cancel_pending()
+            return True
+        if kind == "whatsapp_open_chat":
+            to = payload.get("to", "").strip()
+            self._on_brain_reply(f"{to} ki WhatsApp chat khol raha hoon...")
+            self.whatsapp.open_chat(to)
+            return True
+        if kind == "whatsapp_unread":
+            summarize = payload.get("summarize") == "1"
+            self._on_brain_reply("Unread WhatsApp messages check kar raha hoon...")
+            self.whatsapp.fetch_unread_messages(summarize=summarize)
+            return True
+        if kind == "whatsapp_read":
+            to = payload.get("to", "").strip() or self._last_whatsapp_contact
+            if not to:
+                self._on_brain_reply("Kis contact ya group ke messages parhne hain?")
+                return True
+            query = payload.get("query", "").strip()
+            summarize = payload.get("summarize") == "1"
+            read_aloud = payload.get("read_aloud") == "1"
+            self._on_brain_reply(f"{to} ke messages read kar raha hoon...")
+            self.whatsapp.read_chat_messages(to, query=query, summarize=summarize, read_aloud=read_aloud)
+            return True
+        if kind == "whatsapp_stop_reading":
+            self._cancel_all_tts()
+            self._on_brain_reply("Reading rok di hai.")
+            return True
+        if kind == "whatsapp_file":
+            to = payload.get("to", "").strip() or self._last_whatsapp_contact
+            if not to:
+                self._on_brain_reply("Kis contact ya group ko file bhejni hai?")
+                return True
+            file_path, _ = QFileDialog.getOpenFileName(
+                self,
+                f"Select file to send to {to}",
+                str(Path.home()),
+                "All Supported (*.*);;Documents (*.pdf *.docx *.txt);;Images (*.png *.jpg *.jpeg *.webp)",
+            )
+            if not file_path:
+                self._on_brain_reply("File selection cancel kar di.")
+                return True
+            self.whatsapp.prepare_file_send(to, file_path)
+            return True
+        if kind == "whatsapp_reminder_add":
+            when_text = payload.get("when", "")
+            to = payload.get("to", "").strip()
+            note = payload.get("note", "").strip() or f"Message {to}"
+            due_dt, is_ambiguous, reason = parse_reminder_datetime(when_text)
+            if due_dt is None:
+                self._on_brain_reply(f"Reminder time samajh nahi aaya: {reason}")
+                return True
+            if is_ambiguous:
+                self._on_brain_reply(f"Time confirm karein ({reason}).")
+                return True
+            rem = self.whatsapp_store.add_reminder(to, note, due_dt)
+            self.whatsapp_store.log_history("reminder_add", "completed", recipient=to, detail=rem.due_at)
+            self._on_brain_reply(f"Reminder set ho gaya: {to} ({due_dt.strftime('%d %b %I:%M %p')}).")
+            return True
+        if kind == "whatsapp_reminder_list":
+            items = self.whatsapp_store.list_reminders(status="pending", limit=10)
+            if not items:
+                self._on_brain_reply("Koi pending WhatsApp reminder nahi hai.")
+            else:
+                lines = [f"{i}. {r.recipient} — {r.due_at} ({r.note})" for i, r in enumerate(items, 1)]
+                self._on_brain_reply("Pending WhatsApp reminders:\n" + "\n".join(lines))
+            return True
+        if kind == "whatsapp_reminder_cancel":
+            cancelled = self.whatsapp_store.cancel_reminder()
+            if cancelled is None:
+                self._on_brain_reply("Koi pending reminder cancel karne ke liye nahi mila.")
+            else:
+                self._on_brain_reply(f"{cancelled.recipient} ka reminder cancel kar diya.")
+            return True
+        if kind == "whatsapp_schedule_add":
+            to = payload.get("to", "").strip()
+            when_text = payload.get("when", "")
+            msg = payload.get("message", "").strip()
+            due_dt, is_ambiguous, reason = parse_reminder_datetime(when_text)
+            if due_dt is None or is_ambiguous:
+                self._on_brain_reply(f"Schedule time confirm karein: {reason}")
+                return True
+            def _confirm_sched() -> str:
+                sched = self.whatsapp_store.add_schedule(to, msg, due_dt)
+                self.whatsapp_store.log_history("schedule_add", "pending", recipient=to, detail=sched.send_at)
+                return (
+                    f"Message schedule ho gaya ({due_dt.strftime('%d %b %I:%M %p')}) {to} ke liye. "
+                    "Note: Is waqt Eman aur WhatsApp Desktop khula hona zaroori hai."
+                )
+            self._pending_confirm_cb = _confirm_sched
+            self.confirm_overlay.open_confirm(
+                f"Schedule WhatsApp to: {to}\nTime: {due_dt.strftime('%d %b %I:%M %p')}\nMessage: {msg}"
+            )
+            return True
+        return False
+
+    def _on_whatsapp_status(self, step_text: str) -> None:
+        self.state_machine.transition_to(AssistantState.THINKING, force=True)
+        self.chat_panel.add_message("system", step_text, tr_key("lang.name.english"), False)
+
+    def _on_whatsapp_ready_to_confirm(self, contact: str, message: str) -> None:
+        if not self.settings_store.whatsapp_confirm_before_send:
+            self._on_brain_reply(f"{contact} ko message send kar raha hoon...")
+            self.whatsapp.confirm_send()
+            return
+        self.state_machine.transition_to(AssistantState.READY, force=True)
+        self._pending_confirm_cb = lambda: (self.whatsapp.confirm_send(), "WhatsApp message bhej raha hoon...")[1]
+        self.confirm_overlay.open_confirm(f"WhatsApp to: {contact}\nMessage: {message}")
+
+    @staticmethod
+    def _resolve_numbered_choice(reply_text: str, candidates: list[str]) -> str:
+        import re as _re
+
+        low = reply_text.strip().lower()
+        ordinals = {
+            "first": 1, "the first one": 1, "pehla": 1, "one": 1,
+            "second": 2, "the second one": 2, "doosra": 2, "dusra": 2, "two": 2,
+            "third": 3, "the third one": 3, "teesra": 3, "tisra": 3, "three": 3,
+            "fourth": 4, "chautha": 4, "four": 4,
+            "fifth": 5, "panchwa": 5, "five": 5,
+        }
+        for phrase, idx in ordinals.items():
+            if phrase in low and 1 <= idx <= len(candidates):
+                return candidates[idx - 1]
+        m = _re.search(r"\b(?:number|no\.?|#)?\s*(\d+)\b", low)
+        if m:
+            idx = int(m.group(1))
+            if 1 <= idx <= len(candidates):
+                return candidates[idx - 1]
+        return next((c for c in candidates if low in c.lower()), reply_text.strip())
+
+    def _on_whatsapp_ambiguous(self, query: str, matches: list, message: str) -> None:
+        self._pending_whatsapp_ambiguous = (list(matches), message, query)
+        numbered = "\n".join(f"{i}. {m}" for i, m in enumerate(matches, 1))
+        self._on_brain_reply(
+            f"'{query}' ke liye kai contacts mile:\n{numbered}\nNumber batayein (jaise 'number 1')."
+        )
+
+    def _on_whatsapp_sent(self, contact: str, _message: str) -> None:
+        self._last_whatsapp_contact = contact
+        self._on_brain_reply(f"{contact} ko WhatsApp message send ho gaya.")
+
+    def _on_whatsapp_chat_opened(self, contact: str) -> None:
+        self._last_whatsapp_contact = contact
+        self._on_brain_reply(f"{contact} ki chat khol di hai.")
+
+    def _on_whatsapp_unread_fetched(self, _items: list, summary: str) -> None:
+        self._on_brain_reply(summary)
+
+    def _on_whatsapp_messages_read(self, contact: str, _items: list, summary: str, read_aloud: bool) -> None:
+        self._last_whatsapp_contact = contact
+        if read_aloud:
+            self._speak_next_reply = True
+        self._on_brain_reply(summary)
+
+    def _on_whatsapp_file_ready(self, contact: str, file_path: str) -> None:
+        self.state_machine.transition_to(AssistantState.READY, force=True)
+        self._pending_confirm_cb = lambda: (self.whatsapp.confirm_file_send(), f"{Path(file_path).name} send kar raha hoon...")[1]
+        self.confirm_overlay.open_confirm(f"WhatsApp file to: {contact}\nFile: {Path(file_path).name}")
+
+    def _check_whatsapp_reminders_and_schedules(self) -> None:
+        for rem in self.whatsapp_store.claim_due_reminders():
+            self._on_brain_reply(f"WhatsApp Reminder: {rem.recipient} — {rem.note}")
+        for sched in self.whatsapp_store.claim_due_schedules():
+            if not self.settings_store.get_permission("apps_access"):
+                self.whatsapp_store.update_schedule_status(sched.id, "failed", "apps_access permission disabled")
+                continue
+            if self.whatsapp.is_busy:
+                self.whatsapp_store.update_schedule_status(sched.id, "paused", "WhatsApp busy at scheduled time")
+                self._on_brain_reply(f"Scheduled message ({sched.recipient}) paused: WhatsApp busy tha.")
+                continue
+            self.whatsapp_store.update_schedule_status(sched.id, "completed", "Dispatched to prepare_message")
+            self.whatsapp.prepare_message(sched.recipient, sched.message)
+
+    def _on_whatsapp_cancelled(self, msg: str) -> None:
+        self._on_brain_reply(msg)
+
     def _on_confirm_cancelled(self) -> None:
+        if self.whatsapp.staged is not None:
+            self.whatsapp.cancel_pending()
+            self._pending_confirm_cb = None
+            return
         if self._pending_confirm_cb is not None:
             self._pending_confirm_cb = None
             self._on_brain_reply(tr_key("action.cancelled"))
@@ -864,6 +1298,8 @@ class MainWindow(QMainWindow):
         if tag_name is not None:
             outcome = self.actions.execute_tag(tag_name, tag_params)
             if outcome.handled:
+                if self._handle_whatsapp_payload(outcome):
+                    return
                 if outcome.confirm_callback is not None:
                     self._pending_confirm_cb = outcome.confirm_callback
                     self.confirm_overlay.open_confirm(outcome.confirm_label)
@@ -878,7 +1314,7 @@ class MainWindow(QMainWindow):
             max(0.0, time.monotonic() - self._latency.started)
             if self._latency is not None else None
         )
-        self.chat_panel.add_message(
+        self.chat_panel.finish_streaming_message(
             "eman", display_text, lang_tag, is_online,
             source=tr_key(f"chat.source.{self._reply_source.replace(' ', '_')}"),
             seconds=elapsed_seconds,
@@ -892,12 +1328,12 @@ class MainWindow(QMainWindow):
             self.state_machine.transition_to(AssistantState.THINKING, force=True)
             return
         if should_speak and self._is_tts_allowed():
+            if self._speak_with_fallback(display_text, lang_tag, is_online):
+                return
             if not is_online and not is_mock_tts_enabled():
                 self.chat_panel.add_message(
                     "eman", tr_key("tts.offline_note"), tr_key("lang.name.english"), False
                 )
-            elif self.tts.speak(display_text, lang_tag):
-                return
         self._finish_latency()
         self.state_machine.transition_to(AssistantState.SPEAKING, force=True)
         duration_ms = max(1000, min(4000, 900 + len(display_text) * 22))
@@ -905,6 +1341,7 @@ class MainWindow(QMainWindow):
 
     def _on_brain_error(self, error_msg: str) -> None:
         self._brain_request_active = False
+        self.chat_panel.discard_streaming_message()
         if self._pending_meta:
             self._pending_meta.popleft()
         self.chat_panel.add_message(
@@ -948,6 +1385,8 @@ class MainWindow(QMainWindow):
         self.portrait_widget.set_state(new)
         self.simple_orb.set_state(new)
         self.status_pill.set_state(new)
+        if hasattr(self, "_voice_hub"):
+            self._voice_hub.set_assistant_state(new)
         self.info_card.set_state(new)
         self.mini_widget.set_state(new)
         self.chat_panel.set_listening(new == AssistantState.LISTENING)
@@ -966,9 +1405,24 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         self._auto_probe_timer.stop()
+        self._thinking_elapsed_timer.stop()
+        self._post_tts_resume_timer.stop()
+        self._speak_timer.stop()
+        self._error_timer.stop()
+        self._perf_timer.stop()
+        if hasattr(self, "_wa_reminder_timer"):
+            self._wa_reminder_timer.stop()
+        if hasattr(self, "_voice_hub"):
+            self._voice_hub.stop_animation()
+        self.brain.shutdown()
         self.wake_word.stop()
         self.stt.cancel()
-        self.tts.cancel()
+        self._elevenlabs_tts.shutdown()
+        self._offline_tts.shutdown()
+        self.whatsapp.shutdown()
+        self.whatsapp_store.close()
+        self.memory_store.close()
+        _close_stt_log_handlers()
         self.audio_hub.close()
         super().closeEvent(event)
 
@@ -979,16 +1433,18 @@ class MainWindow(QMainWindow):
             self._nav_layout.setSpacing(
                 Metrics.NAV_COMPACT_GAP if compact else Metrics.NAV_REGULAR_GAP
             )
+            card_h = Metrics.NAV_COMPACT_HEIGHT if compact else Metrics.NAV_CARD_HEIGHT
             for card in self._nodes:
-                card.setMinimumHeight(
-                    Metrics.NAV_COMPACT_HEIGHT if compact else Metrics.NAV_CARD_HEIGHT
-                )
-                card.set_subtitle_visible(self.width() >= Metrics.NAV_SUBTITLE_HIDE_WIDTH)
+                card.setFixedHeight(card_h)
             self.info_card.set_compact(compact)
+        if hasattr(self, "_voice_hub"):
+            self._voice_hub.update()
         if hasattr(self, "settings_panel") and self.settings_panel.isVisible():
             self.settings_panel.setGeometry(self.rect())
         if hasattr(self, "confirm_overlay") and self.confirm_overlay.isVisible():
             self.confirm_overlay.setGeometry(self.rect())
+        if hasattr(self, "memory_panel") and self.memory_panel.isVisible():
+            self.memory_panel.setGeometry(self.rect())
 
     # ------------------------------------------------------------------
     # Painting: theme background

@@ -97,6 +97,7 @@ class ElevenLabsTTS(TTSProvider):
 
         self._lock = threading.Lock()
         self._cancel_event = threading.Event()
+        self._worker_thread: threading.Thread | None = None
         self._is_speaking = False
         self._volume = 0.85
         self._custom_voice_en = ""
@@ -230,7 +231,8 @@ class ElevenLabsTTS(TTSProvider):
             self._is_speaking = True
             self._cancel_event.clear()
             self.speaking_started.emit()
-            threading.Thread(target=self._run_mock_beep, daemon=True).start()
+            self._worker_thread = threading.Thread(target=self._run_mock_beep, daemon=True)
+            self._worker_thread.start()
             return True
 
         if ElevenLabs is None or not self._api_key:
@@ -263,11 +265,12 @@ class ElevenLabsTTS(TTSProvider):
             self._urdu_fallback_active,
         )
 
-        threading.Thread(
+        self._worker_thread = threading.Thread(
             target=self._run_stream,
             args=(spoken, route, voice_id, model_id),
             daemon=True,
-        ).start()
+        )
+        self._worker_thread.start()
         return True
 
     def cancel(self) -> None:
@@ -277,6 +280,13 @@ class ElevenLabsTTS(TTSProvider):
             self._is_speaking = False
             self.audio_level_changed.emit(0.15)
             self.speaking_finished.emit()
+
+    def shutdown(self) -> None:
+        """Cancel active TTS playback and wait briefly for the worker thread."""
+        self.cancel()
+        if self._worker_thread is not None and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=1.0)
+        self._worker_thread = None
 
     def _on_playback_done(self) -> None:
         if self._is_speaking:

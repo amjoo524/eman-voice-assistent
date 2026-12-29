@@ -118,3 +118,18 @@ class ChatStore:
             role = "user" if msg.sender == "user" else "model"
             ctx.append({"role": role, "text": msg.text})
         return ctx
+
+    def search(self, query: str, limit: int = 50) -> list[ChatMessage]:
+        """Return matching conversation messages (most recent first)."""
+        clean = query.strip().casefold()
+        if not clean:
+            return list(reversed(self._messages[-limit:]))
+        tokens = [t for t in clean.split() if t]
+        matches: list[ChatMessage] = []
+        for msg in reversed(self._messages):
+            hay = msg.text.casefold()
+            if all(tok in hay for tok in tokens):
+                matches.append(msg)
+                if len(matches) >= limit:
+                    break
+        return matches
