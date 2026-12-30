@@ -29,6 +29,7 @@ from app.settings_panel import SettingsPanel
 from core.actions import ActionRouter, extract_action_tag
 from core.audio_hub import AudioInputHub
 from core.chat_store import ChatStore, detect_language_label
+from core.session_store import ChatSessionStore
 from core.connectivity import check_internet_async
 from core.elevenlabs_tts import ElevenLabsTTS, is_mock_tts_enabled
 from core.gemini_backend import GeminiBackend, is_mock_brain_enabled
@@ -41,7 +42,7 @@ from core.strings_en import tr_key
 from core.tts_provider import NullTTS, TTSProvider
 from core.voice_stt import VoiceSTT, _close_stt_log_handlers
 from core.voice_tts import VoiceTTS
-from core.whatsapp_service import WhatsAppController
+from core.whatsapp_service import WhatsAppController, _close_whatsapp_log_handlers
 from core.whatsapp_store import WhatsAppStore, parse_reminder_datetime
 from core.wake_word import WakeWordService, play_wake_chime
 from theme.theme import Colors, Metrics, chamfer_path, qcolor
@@ -215,6 +216,10 @@ class MainWindow(QMainWindow):
         self.settings_store = SettingsStore(self._base_dir / "settings.json", self)
         self.state_machine = StateMachine(AssistantState.READY, self)
         self.chat_store = ChatStore(self._base_dir / "chat_history.json", max_history=200)
+        self.session_store = ChatSessionStore(
+            self._base_dir / "chat_sessions",
+            legacy_history_path=self._base_dir / "chat_history.json",
+        )
         self.backend = MockBackend(self.state_machine, self)
         self.brain = GeminiBackend(self._base_dir, self)
         self.audio_hub = AudioInputHub()
@@ -241,12 +246,14 @@ class MainWindow(QMainWindow):
         self._pending_whatsapp_ambiguous: tuple[list[str], str, str] | None = None
         self._last_whatsapp_contact: str = ""
         self._pending_whatsapp_file_to: str = ""
+        self._pending_file_write: tuple[str, str] | None = None
         self._wake_count = 0
         self._last_wake_score = 0.0
         self._pending_confirm_cb = None
         self._pending_online = False
         self._pending_lang = tr_key("lang.name.english")
-        self._pending_meta: deque[tuple[str, bool]] = deque()
+        self._pending_meta: deque[tuple[str, bool] | tuple[str, bool, str]] = deque()
+        self._last_request_session_id: str = ""
         self._speak_next_reply = False
         self._last_user_text = ""
         self._last_speak_reply = False
@@ -370,6 +377,7 @@ class MainWindow(QMainWindow):
         center_host.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
         self._voice_hub = _VoiceHubContainer(nav, self._nodes, center_host, self._holo_frame, body)
+        self._body_grid = body_grid
         body_grid.addWidget(self._voice_hub, 0, 0, 1, 2)
 
         self.chat_panel = ChatPanel(body)
@@ -378,6 +386,18 @@ class MainWindow(QMainWindow):
         self.chat_panel.replay_requested.connect(self._on_replay_requested)
         self.chat_panel.cancel_requested.connect(self._on_cancel_brain)
         self.chat_panel.retry_requested.connect(self._on_retry_last)
+        if hasattr(self.chat_panel, "clear_chat_requested"):
+            self.chat_panel.clear_chat_requested.connect(self._on_clear_chat_requested)
+        if hasattr(self.chat_panel, "new_chat_requested"):
+            self.chat_panel.new_chat_requested.connect(self._on_new_chat_session)
+            self.chat_panel.history_requested.connect(self._on_open_history_popover)
+            self.chat_panel.expand_toggled.connect(self._on_chat_expand_toggled)
+            self.chat_panel.collapse_toggled.connect(self._on_chat_collapse_toggled)
+            self.chat_panel.history_popover.session_selected.connect(self._on_select_chat_session)
+            self.chat_panel.history_popover.session_renamed.connect(self._on_rename_chat_session)
+            self.chat_panel.history_popover.session_deleted.connect(self._on_delete_chat_session)
+            self.chat_panel.history_popover.search_changed.connect(self._on_search_chat_sessions)
+            self._wire_console()
         self.chat_panel.notes_panel.set_text(self.settings_store.notes)
         self.chat_panel.notes_panel.notes_changed.connect(self.settings_store.set_notes)
         self.chat_panel.set_replay_enabled(self.tts.is_available)
@@ -485,6 +505,8 @@ class MainWindow(QMainWindow):
         self.brain.first_chunk.connect(self._on_brain_first_chunk)
         self.brain.chunk_received.connect(self._on_brain_chunk)
         self.brain.retry_occurred.connect(self._on_brain_retry)
+        if hasattr(self.brain, "backend_used"):
+            self.brain.backend_used.connect(self._on_brain_backend_used)
 
         # Wire real Voice STT & TTS signals
         self.stt.listening_started.connect(
@@ -508,10 +530,10 @@ class MainWindow(QMainWindow):
 
         for tts_provider in {self.tts, self._offline_tts}:
             tts_provider.speaking_started.connect(self._on_tts_started)
+            tts_provider.first_audio_played.connect(self._on_tts_audio_latency)
             tts_provider.speaking_finished.connect(self._on_tts_finished)
             tts_provider.audio_level_changed.connect(self.holo_figure.set_audio_level)
             tts_provider.audio_level_changed.connect(self.portrait_widget.set_audio_level)
-            tts_provider.audio_level_changed.connect(self._on_tts_audio_latency)
             tts_provider.audio_level_changed.connect(self.simple_orb.set_audio_level)
             tts_provider.audio_level_changed.connect(self.mini_widget.holo_figure.set_audio_level)
             tts_provider.error_occurred.connect(self._on_tts_error)
@@ -526,10 +548,10 @@ class MainWindow(QMainWindow):
         self._sync_hands_free_ui()
         self.wake_word.start()
 
-        # Load persisted chat history (or keep initial sample if empty)
-        saved_msgs = self.chat_store.messages
-        if saved_msgs:
-            self.chat_panel.load_history(saved_msgs)
+        # Load persisted active session messages (or show SYSTEM READY empty state)
+        active_sess = self.session_store.active_session
+        if active_sess.messages:
+            self.chat_panel.load_history(active_sess.messages)
 
         # Auto-reduce ChatPanel effects in Simple mode or if HoloFigure FPS < 40
         self._perf_timer = QTimer(self)
@@ -542,7 +564,7 @@ class MainWindow(QMainWindow):
             self.chat_panel.add_message(
                 "eman", tr_key("brain.mock_notice"), tr_key("lang.name.english"), False
             )
-        elif not self.brain.has_api_key():
+        elif not (self.brain.can_answer() if hasattr(self.brain, "can_answer") else self.brain.has_api_key()):
             self.chat_panel.add_message(
                 "eman", tr_key("brain.no_key"), tr_key("lang.name.english"), False
             )
@@ -561,6 +583,17 @@ class MainWindow(QMainWindow):
 
         self._debug_sc = QShortcut(QKeySequence("Ctrl+D"), self)
         self._debug_sc.activated.connect(self.holo_figure.toggle_debug)
+
+        self._new_chat_sc = QShortcut(QKeySequence("Ctrl+N"), self)
+        self._new_chat_sc.activated.connect(self._on_new_chat_session)
+        self._history_sc = QShortcut(QKeySequence("Ctrl+H"), self)
+        self._history_sc.activated.connect(self._on_open_history_popover)
+        self._console_sc = QShortcut(QKeySequence("Ctrl+`"), self)
+        self._console_sc.activated.connect(self._on_toggle_console_shortcut)
+        self._expand_sc = QShortcut(QKeySequence("Ctrl+E"), self)
+        self._expand_sc.activated.connect(self._on_toggle_expand_shortcut)
+        self._esc_sc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        self._esc_sc.activated.connect(self._on_escape_pressed)
 
     # ------------------------------------------------------------------
     # Signal handlers
@@ -659,6 +692,15 @@ class MainWindow(QMainWindow):
 
         self._speak_timer.stop()
         self._error_timer.stop()
+        if self._is_any_tts_speaking():
+            self._cancel_all_tts()
+        if getattr(self.brain, "is_busy", False):
+            self._retry_after_cancel = False
+            self._brain_request_active = False
+            self.brain.cancel_current()
+            self.chat_panel.discard_streaming_message()
+            if self._pending_meta:
+                self._pending_meta.clear()
         self._speak_next_reply = speak_reply
         self._last_user_text = clean
         self._last_speak_reply = speak_reply
@@ -694,9 +736,15 @@ class MainWindow(QMainWindow):
         self._pending_lang = lang_tag
 
         display_user = clean
+        active_sid = self.session_store.active_session_id
         self.chat_store.append(
             "user", clean, lang_tag, is_online,
             input_source="voice" if from_voice else "typed",
+        )
+        self.session_store.append_message(
+            "user", clean, lang_tag, is_online,
+            input_source="voice" if from_voice else "typed",
+            session_id=active_sid,
         )
         self.chat_panel.add_message(
             "user", display_user, lang_tag, is_online, raw_text=clean,
@@ -750,7 +798,7 @@ class MainWindow(QMainWindow):
                 self._on_brain_reply(outcome.reply)
             return
 
-        if not is_online:
+        if not is_online and not getattr(self.brain, "ollama_enabled", False):
             self._reply_source = "local brain"
             self._on_brain_reply(tr_key("brain.offline_local_reply"))
             return
@@ -767,9 +815,10 @@ class MainWindow(QMainWindow):
             )
             return
 
-        self._reply_source = "gemini"
+        self._reply_source = "ollama" if getattr(self.brain, "ollama_enabled", False) else "gemini"
 
-        if not self.brain.has_api_key():
+        can_reply = self.brain.can_answer() if hasattr(self.brain, "can_answer") else self.brain.has_api_key()
+        if not can_reply:
             self._on_brain_error(tr_key("brain.no_key"))
             return
 
@@ -777,16 +826,21 @@ class MainWindow(QMainWindow):
         if self._latency:
             self._latency.mark("brain_sent")
         self._log_particle_fps("brain request sent")
-        self._pending_meta.append((lang_tag, is_online))
+        self._pending_meta.append((lang_tag, is_online, self.session_store.active_session_id))
+        self._last_request_session_id = self.session_store.active_session_id
         self._brain_request_active = True
-        self.chat_panel.begin_streaming_message(lang_tag, source=tr_key("chat.source.gemini"))
-        context = self.chat_store.recent_context(limit=10)
+        stream_src = "chat.source.ollama" if getattr(self.brain, "ollama_enabled", False) else "chat.source.gemini"
+        self.chat_panel.begin_streaming_message(lang_tag, source=tr_key(stream_src))
+        context = self.session_store.recent_context(limit=10)
         if self.settings_store.memory_enabled:
             relevant = self.memory_store.retrieve_relevant(clean, limit=5)
             if relevant:
                 mem_lines = "\n".join(f"- [{m.kind}] {m.content}" for m in relevant)
                 context.insert(0, {"role": "user", "text": f"Relevant saved user memories:\n{mem_lines}"})
-        self.brain.generate_reply(context, lang_tag)
+        if is_online:
+            self.brain.generate_reply(context, lang_tag)
+        else:
+            self.brain.generate_reply(context, lang_tag, allow_gemini_fallback=False)
 
     def _update_thinking_elapsed(self) -> None:
         if self._thinking_started_at is None:
@@ -801,6 +855,7 @@ class MainWindow(QMainWindow):
     def _on_stt_latency_start(self) -> None:
         if self._latency is None:
             self._latency = MessageLatency("voice", self.settings_store.mode.value, "gemini", self.brain._model_name)
+        self._latency.mark("stt_record_start")
 
     def _on_stt_latency_transcribe(self) -> None:
         if self._latency:
@@ -820,7 +875,12 @@ class MainWindow(QMainWindow):
         if reason == "fallback":
             logging.getLogger("eman.gemini_backend").info("latency fallback switch observed")
 
-    def _on_tts_audio_latency(self, _level: float) -> None:
+    def _on_brain_backend_used(self, backend_name: str) -> None:
+        self._reply_source = backend_name
+        if self._latency:
+            self._latency.backend = backend_name
+
+    def _on_tts_audio_latency(self) -> None:
         if self._latency:
             self._latency.mark("tts_first")
 
@@ -828,17 +888,139 @@ class MainWindow(QMainWindow):
         fps = self.holo_figure.fps
         logging.getLogger("eman.gemini_backend").info("particle_fps=%.1f state=%s reason=%s", fps, self.state_machine.state.value, reason)
 
+    def _wire_console(self) -> None:
+        con = self.chat_panel.console_widget
+        con._base_dir = self._base_dir
+        con._status_provider = lambda: {
+            "mode": self.settings_store.mode.value,
+            "language": self.settings_store.language_code,
+            "state": self.state_machine.state.value,
+            "model": getattr(self.brain, "_model_name", "unknown"),
+            "voice": "on" if self._is_tts_allowed() else "off",
+        }
+        con._export_provider = lambda: (
+            self.session_store.active_session.title,
+            [{"sender": m.sender, "text": m.text} for m in self.session_store.active_session.messages],
+        )
+        con.new_chat_requested.connect(self._on_new_chat_session)
+        con.history_requested.connect(self._on_open_history_popover)
+        con.notes_requested.connect(lambda: self.chat_panel.set_tab(1))
+        con.mode_requested.connect(lambda m: self.settings_store.set_mode(AssistantMode(m)))
+        con.language_requested.connect(self.settings_store.set_language)
+        con.action_requested.connect(lambda phrase: self._on_user_send(phrase, speak_reply=False, from_voice=False))
+
+    def _on_new_chat_session(self) -> None:
+        self._cancel_all_tts()
+        if getattr(self.brain, "is_busy", False):
+            self._retry_after_cancel = False
+            self._brain_request_active = False
+            self.brain.cancel_current()
+        self.session_store.new_session(activate=True)
+        self.chat_panel.clear_messages()
+        self.chat_panel.set_tab(0)
+        self.state_machine.transition_to(AssistantState.READY, force=True)
+
+    def _on_open_history_popover(self) -> None:
+        if self.chat_panel.history_popover.isVisible():
+            self.chat_panel.history_popover.close_popover()
+            return
+        sessions = self.session_store.list_sessions()
+        self.chat_panel.history_popover.open_popover(sessions, self.session_store.active_session_id)
+
+    def _on_search_chat_sessions(self, query: str) -> None:
+        matches = self.session_store.search_sessions(query)
+        self.chat_panel.history_popover.set_sessions(matches, self.session_store.active_session_id)
+
+    def _on_select_chat_session(self, session_id: str) -> None:
+        sess = self.session_store.open_session(session_id)
+        if sess is None:
+            return
+        self.chat_panel.clear_messages()
+        if sess.messages:
+            self.chat_panel.load_history(sess.messages[-self.session_store.MAX_DISPLAY_MESSAGES :])
+        self.chat_panel.set_tab(0)
+
+    def _on_rename_chat_session(self, session_id: str, new_title: str) -> None:
+        self.session_store.rename_session(session_id, new_title)
+        matches = self.session_store.search_sessions(self.chat_panel.history_popover._search.text())
+        self.chat_panel.history_popover.set_sessions(matches, self.session_store.active_session_id)
+
+    def _on_delete_chat_session(self, session_id: str) -> None:
+        was_active = session_id == self.session_store.active_session_id
+        self.session_store.delete_session(session_id)
+        if was_active:
+            sess = self.session_store.active_session
+            self.chat_panel.clear_messages()
+            if sess.messages:
+                self.chat_panel.load_history(sess.messages[-self.session_store.MAX_DISPLAY_MESSAGES :])
+        matches = self.session_store.search_sessions(self.chat_panel.history_popover._search.text())
+        self.chat_panel.history_popover.set_sessions(matches, self.session_store.active_session_id)
+
+    def _on_chat_expand_toggled(self, expanded: bool) -> None:
+        if expanded and self.width() < Metrics.MIN_WINDOW_WIDTH:
+            self.chat_panel.set_expanded(False)
+            return
+        self._voice_hub.setVisible(not expanded)
+        self.info_card.setVisible(not expanded)
+        self._body_grid.removeWidget(self.chat_panel)
+        if expanded:
+            self._body_grid.addWidget(self.chat_panel, 0, 0, 2, 3)
+        else:
+            self._body_grid.addWidget(self.chat_panel, 0, 2, 2, 1)
+
+    def _on_chat_collapse_toggled(self, collapsed: bool) -> None:
+        if collapsed and getattr(self.chat_panel, "_expanded", False):
+            self.chat_panel.set_expanded(False)
+            self._on_chat_expand_toggled(False)
+
+    def _on_toggle_console_shortcut(self) -> None:
+        if hasattr(self.chat_panel, "toggle_console"):
+            self.chat_panel.toggle_console()
+
+    def _on_toggle_expand_shortcut(self) -> None:
+        if hasattr(self.chat_panel, "toggle_expand"):
+            self.chat_panel.toggle_expand()
+
+    def _on_escape_pressed(self) -> None:
+        if hasattr(self.chat_panel, "handle_escape") and self.chat_panel.handle_escape():
+            return
+        if hasattr(self.chat_panel, "_input") and self.chat_panel._input.hasFocus():
+            self.chat_panel._input.clear()
+
+    def _on_clear_chat_requested(self) -> None:
+        self._pending_confirm_cb = self._execute_clear_chat
+        self.confirm_overlay.open_confirm(tr_key("chat.clear.confirm"))
+
+    def _execute_clear_chat(self) -> str:
+        self._retry_after_cancel = False
+        self._brain_request_active = False
+        self._pending_file_write = None
+        self.brain.cancel_current()
+        self._pending_meta.clear()
+        self._pending_whatsapp_to = ""
+        self._pending_whatsapp_msg = ""
+        self._pending_whatsapp_need_recipient = False
+        self._pending_whatsapp_ambiguous = None
+        self.chat_panel.clear_messages()
+        self.chat_store.clear()
+        self.state_machine.transition_to(AssistantState.READY, force=True)
+        return tr_key("chat.cleared")
+
     def _on_cancel_brain(self) -> None:
         self._retry_after_cancel = False
         self._brain_request_active = False
+        self._pending_file_write = None
         self.brain.cancel_current()
 
     def _on_brain_cancelled(self) -> None:
         self._brain_request_active = False
         self.chat_panel.discard_streaming_message()
+        cancelled_sid = self.session_store.active_session_id
         if self._pending_meta:
-            self._pending_meta.popleft()
-        if not self._retry_after_cancel:
+            meta = self._pending_meta.popleft()
+            if len(meta) == 3:
+                cancelled_sid = meta[2]
+        if not self._retry_after_cancel and cancelled_sid == self.session_store.active_session_id:
             self.chat_panel.add_message(
                 "eman", tr_key("brain.cancelled"), tr_key("lang.name.english"), False
             )
@@ -886,7 +1068,10 @@ class MainWindow(QMainWindow):
                 self.signals = _VoiceFetchSignals()
 
             def run(self) -> None:
-                self.signals.done.emit(self._tts.fetch_female_voices())
+                try:
+                    self.signals.done.emit(self._tts.fetch_female_voices())
+                except RuntimeError:
+                    pass
 
         task = _VoiceFetchTask(self._elevenlabs_tts)
         self._voice_fetch_task = task
@@ -991,7 +1176,11 @@ class MainWindow(QMainWindow):
     def _on_mic_toggled(self) -> None:
         if self._is_any_tts_speaking():
             self._cancel_all_tts()
+            self.stt.set_muted(False)
             self.state_machine.transition_to(AssistantState.READY, force=True)
+            if self.settings_store.get_permission("microphone"):
+                self.wake_word.set_paused(True)
+                self.stt.start_listening()
             return
         if not self.settings_store.get_permission("microphone"):
             self._on_brain_error(tr_key("voice.mic_denied"))
@@ -1010,6 +1199,7 @@ class MainWindow(QMainWindow):
         if self.state_machine.state != AssistantState.READY or self.stt.is_listening:
             return
         self._latency = MessageLatency("wake", self.settings_store.mode.value, "gemini", self.brain._model_name)
+        self._latency.wake_detect_ms = self.wake_word.last_timings.get("wake_detect_ms")  # type: ignore[assignment]
         self._latency.mark("wake_accepted")
         if simulated:
             play_wake_chime()
@@ -1025,6 +1215,7 @@ class MainWindow(QMainWindow):
         if self.state_machine.state != AssistantState.READY:
             return
         self._latency = MessageLatency("wake", self.settings_store.mode.value, "gemini", self.brain._model_name)
+        self._latency.wake_detect_ms = self.wake_word.last_timings.get("wake_detect_ms")  # type: ignore[assignment]
         self._latency.mark("wake_accepted")
         self._wake_count += 1
         self.holo_figure.set_wake_debug(self._last_wake_score, self._wake_count)
@@ -1094,6 +1285,45 @@ class MainWindow(QMainWindow):
             self._pending_whatsapp_ambiguous = None
             self._on_brain_reply(outcome.reply)
             self.whatsapp.prepare_message(payload.get("to", ""), payload.get("message", ""))
+            return True
+        if kind == "retry_last":
+            self._on_retry_last()
+            return True
+        if kind == "abandon_topic":
+            self._retry_after_cancel = False
+            self._brain_request_active = False
+            self._pending_file_write = None
+            self.brain.cancel_current()
+            self._pending_meta.clear()
+            self._pending_whatsapp_to = ""
+            self._pending_whatsapp_msg = ""
+            self._pending_whatsapp_need_recipient = False
+            self._pending_whatsapp_ambiguous = None
+            self.confirm_overlay.hide()
+            self._pending_confirm_cb = None
+            self._on_brain_reply(outcome.reply)
+            return True
+        if kind == "llm_write_file":
+            fname = payload.get("filename", "test.txt")
+            topic = payload.get("topic", "").strip()
+            loc = payload.get("location", "desktop")
+            can_reply = self.brain.can_answer() if hasattr(self.brain, "can_answer") else self.brain.has_api_key()
+            if not can_reply or not topic:
+                res = self.actions._create_file(fname, (topic or "Created by Eman AI.") + "\n", location=loc)
+                if res.is_error:
+                    self._on_brain_error(res.reply)
+                else:
+                    self._on_brain_reply(res.reply)
+                return True
+            self._pending_file_write = (fname, loc)
+            self.state_machine.transition_to(AssistantState.THINKING, force=True)
+            self._pending_meta.append((self._pending_lang, self._pending_online))
+            self._brain_request_active = True
+            self.brain.generate_reply(
+                [{"role": "user", "text": f"Write ONLY the requested text content (no intro, no extra commentary): {topic}"}],
+                self._pending_lang,
+                allow_gemini_fallback=self._pending_online,
+            )
             return True
         if kind == "whatsapp_cancel":
             self._pending_whatsapp_to = ""
@@ -1289,10 +1519,34 @@ class MainWindow(QMainWindow):
 
     def _on_brain_reply(self, reply: str) -> None:
         self._brain_request_active = False
+        req_session_id = self.session_store.active_session_id
         if self._pending_meta:
-            lang_tag, is_online = self._pending_meta.popleft()
+            meta = self._pending_meta.popleft()
+            if len(meta) == 3:
+                lang_tag, is_online, req_session_id = meta
+            else:
+                lang_tag, is_online = meta
+            self._last_request_session_id = ""
         else:
             lang_tag, is_online = self._pending_lang, self._pending_online
+            if self._last_request_session_id:
+                req_session_id = self._last_request_session_id
+                self._last_request_session_id = ""
+
+        # Late reply for a different session: persist ONLY into that session and never pollute active view
+        if req_session_id != self.session_store.active_session_id:
+            self.session_store.append_message("eman", reply, lang_tag, is_online, session_id=req_session_id)
+            self.chat_panel.discard_streaming_message()
+            return
+
+        if self._pending_file_write is not None:
+            fname, loc = self._pending_file_write
+            self._pending_file_write = None
+            file_res = self.actions._create_file(fname, reply.strip() + "\n", location=loc)
+            if file_res.is_error:
+                self._on_brain_error(file_res.reply)
+                return
+            reply = file_res.reply
 
         clean_reply, tag_name, tag_params = extract_action_tag(reply)
         if tag_name is not None:
@@ -1310,6 +1564,7 @@ class MainWindow(QMainWindow):
         if self._latency:
             self._latency.mark("brain_done")
         self.chat_store.append("eman", display_text, lang_tag, is_online)
+        self.session_store.append_message("eman", display_text, lang_tag, is_online, session_id=req_session_id)
         elapsed_seconds = (
             max(0.0, time.monotonic() - self._latency.started)
             if self._latency is not None else None
@@ -1412,6 +1667,11 @@ class MainWindow(QMainWindow):
         self._perf_timer.stop()
         if hasattr(self, "_wa_reminder_timer"):
             self._wa_reminder_timer.stop()
+        if hasattr(self, "backend"):
+            for timer_attr in ("_level_timer", "_think_timer", "_speak_timer"):
+                timer = getattr(self.backend, timer_attr, None)
+                if timer is not None:
+                    timer.stop()
         if hasattr(self, "_voice_hub"):
             self._voice_hub.stop_animation()
         self.brain.shutdown()
@@ -1422,8 +1682,12 @@ class MainWindow(QMainWindow):
         self.whatsapp.shutdown()
         self.whatsapp_store.close()
         self.memory_store.close()
+        if hasattr(self.chat_panel, "console_widget"):
+            self.chat_panel.console_widget.shutdown()
+        _close_whatsapp_log_handlers()
         _close_stt_log_handlers()
         self.audio_hub.close()
+        QThreadPool.globalInstance().waitForDone(1500)
         super().closeEvent(event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
