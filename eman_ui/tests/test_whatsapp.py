@@ -14,6 +14,7 @@ from core.actions import ActionRouter
 from core.intents import match_intent
 from core.settings_store import SettingsStore
 from core.whatsapp_service import WhatsAppAutomationError, WhatsAppController
+from tests.qt_test_utils import ensure_qt_app
 
 
 class _FakeWhatsAppBackend:
@@ -48,7 +49,7 @@ class _FakeWhatsAppBackend:
 class WhatsAppTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._app = QApplication.instance() or QApplication([])
+        cls._app = ensure_qt_app()
 
     def test_whatsapp_intents_and_permissions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -151,6 +151,12 @@ class MemoryStore:
         scored.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
         return [entry[2] for entry in scored[: max(1, limit)]]
 
+    def __enter__(self) -> MemoryStore:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()
+
     def close(self) -> None:
         with self._lock:
             if self._conn is not None:

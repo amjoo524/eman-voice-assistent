@@ -432,6 +432,14 @@ class WhatsAppStore:
             ).fetchall()
         return [self._to_history(r) for r in rows]
 
+    def __enter__(self) -> WhatsAppStore:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()
+
     def close(self) -> None:
         with self._lock:
-            self._conn.close()
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None  # type: ignore[assignment]
