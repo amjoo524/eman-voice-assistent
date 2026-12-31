@@ -32,6 +32,14 @@ class Colors:
     CYAN_EDGE = "rgba(0, 225, 238, 0.55)"
     RED_WASH = "rgba(255, 77, 91, 0.25)"
     RED_HIGHLIGHT = "rgba(255, 77, 91, 0.45)"
+    # Chat Panel v3 calm slate-grey tokens
+    CHAT_OUTSIDE = "#070A0D"
+    CHAT_BODY = "#0F171E"
+    CHAT_HEADER = "#0C1217"
+    CHAT_INPUT_BG = "#303238"
+    CHAT_INPUT_BORDER = "#3E4149"
+    CHAT_SEND_BG = "#4F5055"
+    CHAT_PLACEHOLDER = "#96979F"
 
 
 def qcolor(hex_color: str, alpha: int = 255) -> QColor:
@@ -230,6 +238,8 @@ class Metrics:
     CHAT_INPUT_PADDING_X = 20
     CHAT_INPUT_GAP = 10
     CHAT_INPUT_FONT_PX = 22
+    CHAT_INPUT_RADIUS = 14
+    CHAT_RAIL_WIDTH = 44
     CHAT_ACTION_BUTTON_SIZE = 44
     CHAT_ACTION_ICON_PX = 23
     CHAT_ICON_SCALE = 0.72

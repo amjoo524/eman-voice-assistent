@@ -282,11 +282,16 @@ class ElevenLabsTTS(TTSProvider):
             self.speaking_finished.emit()
 
     def shutdown(self) -> None:
-        """Cancel active TTS playback and wait briefly for the worker thread."""
+        """Cancel active TTS playback, wait briefly for worker, and close log handlers."""
         self.cancel()
         if self._worker_thread is not None and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=1.0)
         self._worker_thread = None
+        logger = logging.getLogger("eman.elevenlabs_tts")
+        for handler in list(logger.handlers):
+            if isinstance(handler, logging.FileHandler):
+                logger.removeHandler(handler)
+                handler.close()
 
     def _on_playback_done(self) -> None:
         if self._is_speaking:
@@ -300,6 +305,7 @@ class ElevenLabsTTS(TTSProvider):
 
     def _run_mock_beep(self) -> None:
         try:
+            self.first_audio_played.emit()
             if sd is not None:
                 sr = 16000
                 t = np.linspace(0, 0.22, int(sr * 0.22), endpoint=False)
@@ -327,8 +333,18 @@ class ElevenLabsTTS(TTSProvider):
         return self._client
 
     def _run_stream(self, text: str, route: str, voice_id: str, model_id: str) -> None:
+        t_req = time.monotonic()
         try:
-            self._stream_once(text, voice_id, model_id)
+            first_chunk_ms = self._stream_once(text, voice_id, model_id)
+            total_ms = int((time.monotonic() - t_req) * 1000)
+            self._logger.info(
+                "TTS done route=%s model=%s tts_first_ms=%s tts_total_ms=%d cancelled=%s",
+                route,
+                model_id,
+                first_chunk_ms if first_chunk_ms is not None else "n/a",
+                total_ms,
+                self._cancel_event.is_set(),
+            )
             if not self._cancel_event.is_set():
                 self._add_monthly_usage(len(text))
         except Exception as exc:  # noqa: BLE001
@@ -361,9 +377,10 @@ class ElevenLabsTTS(TTSProvider):
         finally:
             self._playback_done.emit()
 
-    def _stream_once(self, text: str, voice_id: str, model_id: str) -> None:
+    def _stream_once(self, text: str, voice_id: str, model_id: str) -> int | None:
         client = self._get_client()
         t_start = time.monotonic()
+        first_chunk_ms: int | None = None
         stream = client.text_to_speech.convert(
             voice_id=voice_id,
             model_id=model_id,
@@ -372,10 +389,13 @@ class ElevenLabsTTS(TTSProvider):
         )
 
         if sd is None:
-            for _chunk in stream:
+            for chunk in stream:
                 if self._cancel_event.is_set():
                     break
-            return
+                if chunk and first_chunk_ms is None:
+                    first_chunk_ms = int((time.monotonic() - t_start) * 1000)
+                    self.first_audio_played.emit()
+            return first_chunk_ms
 
         remainder = b""
         with sd.OutputStream(samplerate=PCM_SAMPLE_RATE, channels=1, dtype="int16") as out:
@@ -392,8 +412,12 @@ class ElevenLabsTTS(TTSProvider):
                 samples = np.frombuffer(data[:even_len], dtype=np.int16).astype(np.float32)
                 scaled = np.clip(samples * self._volume, -32768.0, 32767.0).astype(np.int16)
                 rms = float(np.sqrt(np.mean(np.square(scaled / 32768.0))))
+                if first_chunk_ms is None:
+                    first_chunk_ms = int((time.monotonic() - t_start) * 1000)
+                    self.first_audio_played.emit()
                 self.audio_level_changed.emit(max(0.20, min(1.0, rms * 4.5)))
                 out.write(scaled.reshape(-1, 1))
+        return first_chunk_ms
 
     def _scrub(self, text: str) -> str:
         return text.replace(self._api_key, "[REDACTED]") if self._api_key else text

@@ -45,6 +45,7 @@ from core.chat_store import ChatStore
 from core.settings_store import SettingsStore
 from core.state_machine import AssistantMode, AssistantState
 from core.tts_provider import NullTTS
+from tests.qt_test_utils import close_main_window, ensure_qt_app
 
 
 class _HoloStub(QWidget):
@@ -65,13 +66,18 @@ class _BrainStub(QObject):
     first_chunk = Signal(str)
     chunk_received = Signal(str)
     retry_occurred = Signal(int, int, float)
+    backend_used = Signal(str)
 
     def __init__(self, _root: Path, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._model_name = "offline-smoke"
         self.is_busy = False
+        self.ollama_enabled = False
 
     def has_api_key(self) -> bool:
+        return True
+
+    def can_answer(self) -> bool:
         return True
 
     def log_mode_decision(self, _message: str) -> None:
@@ -83,7 +89,7 @@ class _BrainStub(QObject):
     def shutdown(self) -> None:
         return
 
-    def generate_reply(self, *_args: object) -> None:
+    def generate_reply(self, *_args: object, **_kwargs: object) -> None:
         self.reply_ready.emit("Smoke reply")
 
 
@@ -162,7 +168,7 @@ class MainWindowSmokeTests(unittest.TestCase):
         return main_window_module.MainWindow(Path(__file__).resolve().parents[1] / "assets")
 
     def test_main_window_offline_interaction_and_clean_close(self) -> None:
-        app = QApplication.instance() or QApplication([])
+        app = ensure_qt_app()
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
             window = self._make_window(temp)
@@ -190,12 +196,11 @@ class MainWindowSmokeTests(unittest.TestCase):
             window.backend._level_timer.stop()
             window.backend._think_timer.stop()
             window.backend._speak_timer.stop()
-            window.close()
-            app.processEvents()
+            close_main_window(window)
             self.assertFalse(window.isVisible())
 
     def test_main_window_geometry_tracks_reference(self) -> None:
-        app = QApplication.instance() or QApplication([])
+        app = ensure_qt_app()
         with tempfile.TemporaryDirectory() as directory:
             window = self._make_window(Path(directory))
             window.resize(1536, 1024)
@@ -228,8 +233,7 @@ class MainWindowSmokeTests(unittest.TestCase):
                     self.assertTrue(all(abs(a - e) <= t for a, e, t in zip(actual, expected, tolerances)),
                                     f"{name}: actual={actual}, reference={expected}")
                 print(f"ui_v2 geometry {name}: {actual}")
-            window.close()
-            app.processEvents()
+            close_main_window(window)
 
 
 if __name__ == "__main__":

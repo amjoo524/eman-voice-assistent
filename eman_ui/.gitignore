@@ -4,5 +4,8 @@ __pycache__/
 .venv/
 settings.json
 chat_history.json
+chat_history.json.bak
+chat_sessions/
+exports/
 *.log
 /tests/audio/

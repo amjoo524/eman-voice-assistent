@@ -9,6 +9,7 @@ class TTSProvider(QObject):
     """Abstract text-to-speech provider interface."""
 
     speaking_started = Signal()
+    first_audio_played = Signal()
     speaking_finished = Signal()
     audio_level_changed = Signal(float)
     error_occurred = Signal(str)

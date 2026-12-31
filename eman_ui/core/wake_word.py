@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import logging
 import re
 import threading
 import time
@@ -135,6 +136,8 @@ class WakeWordService(QObject):
         self._utterance_lock = threading.Lock()
         self._utterance_ready = threading.Event()
         self._pending_audio: np.ndarray | None = None
+        self._pending_queued_at: float = 0.0
+        self.last_timings: dict[str, object] = {}
 
         self._pre_roll: deque[np.ndarray] = deque(maxlen=self.PRE_PAD_BLOCKS)
         self._chunks: list[np.ndarray] = []
@@ -220,6 +223,7 @@ class WakeWordService(QObject):
                     audio = np.concatenate(self._chunks, axis=0)
                     with self._utterance_lock:
                         self._pending_audio = audio
+                        self._pending_queued_at = now
                     self._utterance_ready.set()
                 self._reset_capture()
 
@@ -232,6 +236,7 @@ class WakeWordService(QObject):
 
             with self._utterance_lock:
                 raw_audio = self._pending_audio
+                queued_at = self._pending_queued_at
                 self._pending_audio = None
             if raw_audio is None or raw_audio.size < int(self.SAMPLE_RATE * 0.25):
                 continue
@@ -245,6 +250,7 @@ class WakeWordService(QObject):
 
             if not _TRANSCRIBE_LOCK.acquire(blocking=False):
                 continue
+            t_transcribe = time.monotonic()
             try:
                 audio = normalize_audio(raw_audio)
                 segments, _info = model.transcribe(
@@ -261,10 +267,27 @@ class WakeWordService(QObject):
             finally:
                 _TRANSCRIBE_LOCK.release()
 
+            now = time.monotonic()
+            transcribe_ms = int((now - t_transcribe) * 1000)
+            detect_ms = int((now - queued_at) * 1000) if queued_at > 0 else transcribe_ms
+
             if not text or not self._running or self._paused:
                 continue
 
             matched, remainder, score = parse_wake_phrase(text, min_ratio=self._fuzzy_threshold())
+            self.last_timings = {
+                "wake_detect_ms": detect_ms,
+                "transcribe_ms": transcribe_ms,
+                "matched": matched,
+                "score": round(score, 2),
+            }
+            logging.getLogger("eman.wake_word").info(
+                "wake_detect_ms=%d transcribe_ms=%d matched=%s score=%.2f",
+                detect_ms,
+                transcribe_ms,
+                matched,
+                score,
+            )
             self.score_updated.emit(score)
 
             if matched and (time.monotonic() - self._last_wake_time) >= self.COOLDOWN_SEC:

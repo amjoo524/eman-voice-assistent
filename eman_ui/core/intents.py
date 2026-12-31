@@ -113,6 +113,9 @@ def match_intent(text: str, config: dict[str, Any] | None = None) -> IntentMatch
     adv = match_whatsapp_advanced_intent(text)
     if adv is not None:
         return adv
+    ctrl = match_chat_control_or_file_intent(text)
+    if ctrl is not None:
+        return ctrl
     tokens = normalize_text(text).split()
     # Keep original script spellings too: several Urdu/Hindi variants are useful
     # in guard-word lists even when canonical normalization folds their letters.
@@ -377,5 +380,98 @@ def match_whatsapp_advanced_intent(text: str) -> IntentMatch | None:
         target = (m_open_chat.group("to1") or m_open_chat.group("to2") or "").strip()
         if target and target.lower() != "whatsapp":
             return IntentMatch("whatsapp_open_chat", {"to": target}, 0.95)
+
+    return None
+
+
+def match_chat_control_or_file_intent(text: str) -> IntentMatch | None:
+    """Match topic-abandonment/cancel phrases, verified file creation, and file location queries."""
+    clean = re.sub(
+        r"^(?:(?:hey|hi|ok|okay)[\s,،:]*)?(?:eman|ایمان|ईमान)?[\s,،:]*",
+        "",
+        text.strip(),
+        flags=re.IGNORECASE,
+    ).rstrip(" .۔!?").strip()
+    if not clean:
+        return None
+    low = clean.lower()
+
+    # Phase 6: Cancel / Topic abandonment (do not match WhatsApp message cancel which is handled separately)
+    if low in {
+        "let it go",
+        "nothing is needed",
+        "nothing needed",
+        "leave it for now",
+        "leave it",
+        "never mind",
+        "nevermind",
+        "drop it",
+        "forget it",
+        "cancel",
+        "cancel it",
+        "chodo",
+        "chor do",
+        "rehne do",
+        "kuch nahi chahiye",
+        "kuch nhi chahiye",
+    }:
+        return IntentMatch("abandon_topic", {}, 0.96)
+
+    # Phase 5: Follow-up location & open-last-file queries
+    if re.search(
+        r"\b(?:where\s+(?:is|are|was|were|did\s+you\s+save)\s+(?:the\s+|that\s+|my\s+)?(?:file|files|calculator|project|it)|file\s+kahan\s+hai|kahan\s+save\s+hua)\b",
+        low,
+    ):
+        return IntentMatch("where_last_file", {}, 0.95)
+    if low in {"open it", "open that file", "open the file", "open calculator file", "ise kholo", "file kholo"}:
+        return IntentMatch("open_last_file", {}, 0.95)
+    if low in {"try again", "retry", "that did not work", "that didn't work", "dobara try karo", "phir se try karo"}:
+        return IntentMatch("retry_last", {}, 0.95)
+
+    # Guard against tutorial/explanatory questions ("how do I create a text file?")
+    if re.match(r"^(?:how\s+to|how\s+do\s+i|what\s+is|explain|tutorial)\b", low):
+        return None
+
+    loc = "desktop" if "desktop" in low else ("documents" if "documents" in low else ("downloads" if "downloads" in low else "desktop"))
+
+    # Phase 5: HTML/CSS/JS calculator project
+    if any(v in low for v in ("create", "make", "build", "write", "generate", "banao", "bana")) and "calculator" in low and any(
+        t in low for t in ("html", "css", "javascript", "js", "web")
+    ):
+        return IntentMatch("create_calculator_project", {"location": loc}, 0.95)
+
+    # Phase 5: Text file creation
+    m_txt = re.match(
+        r"^(?:please\s+)?(?:create|make|write|save)\s+(?:a\s+)?(?:new\s+)?(?:text\s+)?(?:file|document)(?:\s+(?:named|called)\s+(?P<name>[A-Za-z0-9_.-]+))?(?:\s+(?:on|in)\s+(?:my\s+)?(?:desktop|documents|downloads))?(?:\s+(?:with\s+content|saying|containing|:)\s+(?P<content>.+))?$",
+        clean,
+        flags=re.IGNORECASE,
+    )
+    if m_txt:
+        fname = (m_txt.group("name") or "eman_note.txt").strip()
+        if "." not in fname:
+            fname += ".txt"
+        body = (m_txt.group("content") or "Created by Eman AI Assistant.\n").strip()
+        return IntentMatch("create_text_file", {"filename": fname, "content": body, "location": loc}, 0.94)
+
+    # Phase 5: File write / update by filename (e.g., "inside test.txt write big paragraph about pakistan")
+    m_write = re.search(
+        r"(?:inside|in|into|to|update|edit)\s+(?P<name>[A-Za-z0-9_.-]+\.(?:txt|md|html|css|js|json|py))\s+(?:write|add|put|append|with)\s+(?P<topic>.+)$",
+        clean,
+        flags=re.IGNORECASE,
+    ) or re.search(
+        r"(?:write|put|add|append)\s+(?P<topic>.+?)\s+(?:inside|in|into|to)\s+(?P<name>[A-Za-z0-9_.-]+\.(?:txt|md|html|css|js|json|py))\b",
+        clean,
+        flags=re.IGNORECASE,
+    )
+    if m_write:
+        return IntentMatch(
+            "write_file_content",
+            {
+                "filename": m_write.group("name").strip(),
+                "topic": m_write.group("topic").strip(),
+                "location": loc,
+            },
+            0.95,
+        )
 
     return None

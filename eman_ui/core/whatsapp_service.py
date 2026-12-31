@@ -247,14 +247,14 @@ class PyWinAutoWhatsAppBackend:
         return None, seen_titles
 
     def _connect_window(self, cancel_event: threading.Event | None = None) -> Any:
+        import importlib.util
+
         logger = logging.getLogger("eman.whatsapp")
         t0 = time.monotonic()
-        try:
-            import pywinauto  # noqa: F401
-        except ImportError as exc:
+        if importlib.util.find_spec("pywinauto") is None:
             raise WhatsAppAutomationError(
                 "WhatsApp automation requires 'pywinauto'. Install it with: pip install pywinauto"
-            ) from exc
+            )
 
         win, seen = self._pick_desktop_window()
         launched = False

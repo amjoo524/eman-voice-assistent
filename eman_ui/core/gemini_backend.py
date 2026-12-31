@@ -19,6 +19,15 @@ from google.genai import types
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
 from core.brain import BrainBackend
+from core.ollama_client import (
+    OLLAMA_SYSTEM_INSTRUCTION,
+    OllamaError,
+    get_ollama_host,
+    get_ollama_model,
+    get_ollama_timeout_sec,
+    is_ollama_enabled,
+    stream_ollama_chat,
+)
 from core.strings_en import tr_key
 
 SYSTEM_INSTRUCTION = (
@@ -64,6 +73,7 @@ class _WorkerSignals(QObject):
     first_chunk = Signal()
     chunk_received = Signal(str)
     retry = Signal(str)
+    backend_used = Signal(str)
 
 
 class _GeminiWorker(QRunnable):
@@ -71,7 +81,7 @@ class _GeminiWorker(QRunnable):
 
     def __init__(
         self,
-        client: genai.Client,
+        client: genai.Client | None,
         api_key: str,
         model_name: str,
         fallback_model: str,
@@ -79,6 +89,13 @@ class _GeminiWorker(QRunnable):
         request_id: int,
         read_timeout_sec: float,
         logger: logging.Logger,
+        *,
+        ollama_enabled: bool = False,
+        ollama_host: str = "",
+        ollama_model: str = "",
+        ollama_timeout_sec: float = 30.0,
+        allow_gemini_fallback: bool = True,
+        offline_fallback_reply: str = "",
     ) -> None:
         super().__init__()
         self._client = client
@@ -89,6 +106,12 @@ class _GeminiWorker(QRunnable):
         self._request_id = request_id
         self._read_timeout_sec = read_timeout_sec
         self._logger = logger
+        self._ollama_enabled = ollama_enabled
+        self._ollama_host = ollama_host or get_ollama_host()
+        self._ollama_model = ollama_model or get_ollama_model()
+        self._ollama_timeout_sec = ollama_timeout_sec
+        self._allow_gemini_fallback = allow_gemini_fallback
+        self._offline_fallback_reply = offline_fallback_reply
         self._cancel_event = threading.Event()
         self.signals = _WorkerSignals()
 
@@ -206,6 +229,69 @@ class _GeminiWorker(QRunnable):
             pool.shutdown(wait=False, cancel_futures=True)
 
     def run(self) -> None:
+        if self._cancel_event.is_set():
+            self.signals.cancelled.emit()
+            return
+
+        if self._ollama_enabled:
+            self._logger.info(
+                "req=#%d start backend=ollama model=%s host=%s timeout=%.1fs",
+                self._request_id,
+                self._ollama_model,
+                self._ollama_host,
+                self._ollama_timeout_sec,
+            )
+            try:
+                reply, ttfb_sec, total_sec = stream_ollama_chat(
+                    self._messages,
+                    OLLAMA_SYSTEM_INSTRUCTION,
+                    host=self._ollama_host,
+                    model=self._ollama_model,
+                    timeout_sec=self._ollama_timeout_sec,
+                    cancel_event=self._cancel_event,
+                    on_first_chunk=self.signals.first_chunk.emit,
+                    on_chunk=self.signals.chunk_received.emit,
+                )
+                if self._cancel_event.is_set():
+                    self.signals.cancelled.emit()
+                    return
+                self._logger.info(
+                    "req=#%d end backend=ollama model=%s ttfb=%.2fs total=%.2fs reply_chars=%d",
+                    self._request_id,
+                    self._ollama_model,
+                    ttfb_sec or 0.0,
+                    total_sec,
+                    len(reply),
+                )
+                self.signals.backend_used.emit("ollama")
+                self.signals.finished.emit(reply)
+                return
+            except OllamaError as exc:
+                if self._cancel_event.is_set():
+                    self.signals.cancelled.emit()
+                    return
+                self._logger.warning(
+                    "req=#%d primary=ollama failed (%s); falling back to %s",
+                    self._request_id,
+                    exc,
+                    "gemini" if self._allow_gemini_fallback else "offline_stub",
+                )
+                if not self._allow_gemini_fallback:
+                    self.signals.backend_used.emit("local brain")
+                    self.signals.finished.emit(
+                        self._offline_fallback_reply or tr_key("brain.offline_local_reply")
+                    )
+                    return
+                if not self._api_key or self._client is None:
+                    self._logger.error(
+                        "req=#%d fallback=gemini unavailable (no API key configured)",
+                        self._request_id,
+                    )
+                    self.signals.failed.emit(tr_key("brain.err.network_or_timeout"))
+                    return
+                self.signals.retry.emit("fallback")
+
+        self.signals.backend_used.emit("gemini")
         contents, prompt_chars = self._build_contents()
         retried_conn = False
 
@@ -453,9 +539,10 @@ class _GeminiWorker(QRunnable):
 
 
 class GeminiBackend(BrainBackend):
-    """Non-blocking, single-in-flight queued Gemini BrainBackend."""
+    """Non-blocking, single-in-flight queued LLM backend (Ollama primary, Gemini fallback)."""
 
     request_cancelled = Signal()
+    backend_used = Signal(str)
 
     class _SafeSdkRetryFilter(logging.Filter):
         """Keep SDK retry events while discarding transport details that could contain secrets."""
@@ -476,11 +563,14 @@ class GeminiBackend(BrainBackend):
         self._active_worker: _GeminiWorker | None = None
         self._client: genai.Client | None = None
         self._request_counter = 0
+        self._latest_request_id = 0
 
         self._logger.info(
-            "Startup configured GEMINI_MODEL=%s fallback=%s read_timeout=%.1fs mock_brain=%s sdk_default_retry_attempts=5",
+            "Startup configured primary=ollama model=%s host=%s enabled=%s | fallback=gemini model=%s read_timeout=%.1fs mock_brain=%s",
+            get_ollama_model(),
+            get_ollama_host(),
+            is_ollama_enabled(),
             self._model_name,
-            self._fallback_model or "none",
             self._read_timeout_sec,
             is_mock_brain_enabled(),
         )
@@ -549,18 +639,27 @@ class GeminiBackend(BrainBackend):
         """Return True while a Gemini request is currently in flight."""
         return self._active_worker is not None
 
+    @property
+    def ollama_enabled(self) -> bool:
+        return is_ollama_enabled()
+
     def has_api_key(self) -> bool:
         return bool(self._api_key)
+
+    def can_answer(self) -> bool:
+        return self.ollama_enabled or self.has_api_key()
 
     def log_mode_decision(self, detail: str) -> None:
         """Log mode, connectivity check result, and chosen backend to logs/eman.log."""
         self._logger.info("ModeDecision %s", detail)
 
     def cancel_current(self) -> None:
-        """Cancel the active in-flight request and clear queued items."""
+        """Cancel the active in-flight request, invalidate stale callbacks, and clear queued items."""
         self._queue.clear()
+        self._latest_request_id += 1
         if self._active_worker is not None:
             self._active_worker.cancel()
+            self._active_worker = None
 
     @staticmethod
     def _close_log_handlers() -> None:
@@ -592,13 +691,19 @@ class GeminiBackend(BrainBackend):
             self._client = None
         self._close_log_handlers()
 
-    def generate_reply(self, messages: list[dict[str, str]], language: str) -> None:
-        """Enqueue a Gemini request; runs strictly one request at a time in FIFO order."""
-        if not self.has_api_key():
+    def generate_reply(
+        self,
+        messages: list[dict[str, str]],
+        language: str,
+        *,
+        allow_gemini_fallback: bool = True,
+    ) -> None:
+        """Enqueue an LLM request; runs strictly one request at a time in FIFO order."""
+        if not self.can_answer():
             self.error_occurred.emit(tr_key("brain.no_key"))
             return
 
-        self._queue.append((list(messages), language))
+        self._queue.append((list(messages), language, allow_gemini_fallback))
         if self._active_worker is None:
             self._dispatch_next()
 
@@ -606,9 +711,14 @@ class GeminiBackend(BrainBackend):
         if not self._queue or self._active_worker is not None:
             return
 
-        messages, _language = self._queue.popleft()
+        item = self._queue.popleft()
+        if len(item) == 3:
+            messages, _language, allow_gemini_fallback = item
+        else:
+            messages, _language = item
+            allow_gemini_fallback = True
         read_timeout = self._read_timeout_sec
-        if self._client is None:
+        if self._client is None and self.has_api_key():
             # Separate connect (10s) and read (GEMINI_TIMEOUT_S) via httpx.Timeout when available
             try:
                 import httpx
@@ -623,15 +733,23 @@ class GeminiBackend(BrainBackend):
             self._client = genai.Client(api_key=self._api_key, http_options=http_opts)
 
         self._request_counter += 1
+        self._latest_request_id = self._request_counter
+        req_id = self._request_counter
         worker = _GeminiWorker(
             client=self._client,
             api_key=self._api_key,
             model_name=self._model_name,
             fallback_model=self._fallback_model,
             messages=messages,
-            request_id=self._request_counter,
+            request_id=req_id,
             read_timeout_sec=read_timeout,
             logger=self._logger,
+            ollama_enabled=self.ollama_enabled,
+            ollama_host=get_ollama_host(),
+            ollama_model=get_ollama_model(),
+            ollama_timeout_sec=get_ollama_timeout_sec(),
+            allow_gemini_fallback=allow_gemini_fallback,
+            offline_fallback_reply=tr_key("brain.offline_local_reply"),
         )
         self._active_worker = worker
         worker.signals.finished.connect(
@@ -643,10 +761,23 @@ class GeminiBackend(BrainBackend):
         worker.signals.cancelled.connect(
             lambda w=worker: self._on_worker_done(w, cancelled=True)
         )
-        worker.signals.first_chunk.connect(self.first_chunk.emit)
-        worker.signals.chunk_received.connect(self.chunk_received.emit)
-        worker.signals.retry.connect(self.retry_occurred.emit)
+        worker.signals.first_chunk.connect(
+            lambda rid=req_id: self._emit_if_current(rid, self.first_chunk.emit)
+        )
+        worker.signals.chunk_received.connect(
+            lambda chunk, rid=req_id: self._emit_if_current(rid, self.chunk_received.emit, chunk)
+        )
+        worker.signals.retry.connect(
+            lambda reason, rid=req_id: self._emit_if_current(rid, self.retry_occurred.emit, reason)
+        )
+        worker.signals.backend_used.connect(
+            lambda name, rid=req_id: self._emit_if_current(rid, self.backend_used.emit, name)
+        )
         QThreadPool.globalInstance().start(worker)
+
+    def _emit_if_current(self, req_id: int, fn, *args: object) -> None:
+        if req_id == self._latest_request_id:
+            fn(*args)
 
     def _on_worker_done(
         self,
@@ -657,6 +788,13 @@ class GeminiBackend(BrainBackend):
     ) -> None:
         if self._active_worker is worker:
             self._active_worker = None
+        if worker._request_id != self._latest_request_id:
+            self._logger.info("req=#%d stale worker result ignored", worker._request_id)
+            if cancelled:
+                self.request_cancelled.emit()
+            if self._queue:
+                self._dispatch_next()
+            return
         if cancelled:
             self.request_cancelled.emit()
         elif reply is not None:
