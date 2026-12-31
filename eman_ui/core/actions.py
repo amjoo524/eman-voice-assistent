@@ -110,6 +110,8 @@ class ActionRouter:
         self.config = self._load_config()
         self.last_route = "route: brain"
         self._last_message = ""
+        self.last_created_files: list[Path] = []
+        self._file_base_dir: Path | None = None
 
     def _load_config(self) -> dict[str, object]:
         values: dict[str, object] = {
@@ -214,6 +216,40 @@ class ActionRouter:
             outcome = self._prepare_whatsapp(slots.get("to", ""), slots.get("message", ""), language)
         elif name == "whatsapp_cancel":
             outcome = ActionOutcome(True, "WhatsApp message cancel kar diya.", payload={"kind": "whatsapp_cancel"})
+        elif name == "abandon_topic":
+            outcome = ActionOutcome(
+                True,
+                "Okay, I've dropped that. What would you like to do next?",
+                payload={"kind": "abandon_topic"},
+            )
+        elif name == "where_last_file":
+            outcome = self._describe_last_created_files()
+        elif name == "open_last_file":
+            outcome = self._open_last_created_file()
+        elif name == "retry_last":
+            outcome = ActionOutcome(True, "", payload={"kind": "retry_last"})
+        elif name == "create_text_file":
+            outcome = self._create_file(
+                slots.get("filename", "eman_note.txt"),
+                slots.get("content", "Created by Eman AI Assistant.\n"),
+                location=slots.get("location", "desktop"),
+            )
+        elif name == "create_calculator_project":
+            outcome = self._create_calculator_project(location=slots.get("location", "desktop"))
+        elif name == "write_file_content":
+            if not self._store.get_permission("files"):
+                outcome = ActionOutcome(True, tr_key("action.perm.files"), is_error=True)
+            else:
+                outcome = ActionOutcome(
+                    True,
+                    f"{slots.get('filename', 'test.txt')} ke liye content tayyar kar raha hoon...",
+                    payload={
+                        "kind": "llm_write_file",
+                        "filename": slots.get("filename", "test.txt"),
+                        "topic": slots.get("topic", ""),
+                        "location": slots.get("location", "desktop"),
+                    },
+                )
         elif name in {
             "whatsapp_open_chat",
             "whatsapp_unread",
@@ -479,16 +515,124 @@ class ActionRouter:
         webbrowser.open(url)
         return ActionOutcome(True, f"Opened {url}.")
 
-    def _create_file(self, filename: str, content: str) -> ActionOutcome:
+    def _resolve_safe_dir(self, location: str = "desktop") -> Path:
+        base = self._file_base_dir or Path.home()
+        folder_map = {
+            "desktop": base / "Desktop",
+            "documents": base / "Documents",
+            "downloads": base / "Downloads",
+        }
+        return folder_map.get(location.lower().strip(), base / "Desktop")
+
+    def _describe_last_created_files(self) -> ActionOutcome:
+        existing = [p for p in self.last_created_files if p.exists()]
+        if not existing:
+            return ActionOutcome(
+                True,
+                "No verified file has been created in this session yet.",
+            )
+        if len(existing) == 1:
+            return ActionOutcome(True, f"Your file is saved at: {existing[0]}")
+        lines = "\n".join(f"- {p}" for p in existing)
+        return ActionOutcome(True, f"Your project files are saved at:\n{lines}")
+
+    def _open_last_created_file(self) -> ActionOutcome:
+        if not self._store.get_permission("files"):
+            return ActionOutcome(True, tr_key("action.perm.files"), is_error=True)
+        existing = [p for p in self.last_created_files if p.exists()]
+        if not existing:
+            return ActionOutcome(True, "No verified file has been created in this session yet.", is_error=True)
+        target = existing[0]
+        try:
+            os.startfile(str(target))  # type: ignore[attr-defined]
+            return ActionOutcome(True, f"Opened {target}.")
+        except OSError as exc:
+            return ActionOutcome(True, f"Could not open {target}: {exc}", is_error=True)
+
+    def _create_file(
+        self, filename: str, content: str, location: str = "desktop", *, allow_overwrite: bool = False
+    ) -> ActionOutcome:
         if not self._store.get_permission("files"):
             return ActionOutcome(True, tr_key("action.perm.files"), is_error=True)
         safe_name = Path(filename).name or "eman_note.txt"
-        dest = Path.home() / "Desktop" / safe_name
+        dest_dir = self._resolve_safe_dir(location)
+        dest = dest_dir / safe_name
+
+        def _write_and_verify() -> str:
+            try:
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest.write_text(content, encoding="utf-8")
+                if not dest.is_file() or dest.read_text(encoding="utf-8") != content:
+                    return f"File verification failed for {dest}."
+                self.last_created_files = [dest]
+                return f"Created and verified file at: {dest}"
+            except OSError as exc:
+                return f"Failed to create {dest}: {exc}"
+
+        if dest.exists() and not allow_overwrite:
+            return ActionOutcome(
+                handled=True,
+                confirm_label=f"Overwrite existing file?\n{dest}",
+                confirm_callback=_write_and_verify,
+            )
+        msg = _write_and_verify()
+        return ActionOutcome(True, msg, is_error=not msg.startswith("Created and verified"))
+
+    def _create_calculator_project(self, location: str = "desktop") -> ActionOutcome:
+        if not self._store.get_permission("files"):
+            return ActionOutcome(True, tr_key("action.perm.files"), is_error=True)
+        proj_dir = self._resolve_safe_dir(location) / "calculator"
+        files = {
+            "index.html": (
+                "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+                "  <meta charset=\"UTF-8\">\n  <title>Eman Calculator</title>\n"
+                "  <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n"
+                "  <div class=\"calc\">\n"
+                "    <input id=\"display\" type=\"text\" readonly value=\"0\">\n"
+                "    <div class=\"keys\">\n"
+                "      <button onclick=\"clearDisplay()\">C</button><button onclick=\"press('/')\">/</button>"
+                "<button onclick=\"press('*')\">*</button><button onclick=\"press('-')\">-</button>\n"
+                "      <button onclick=\"press('7')\">7</button><button onclick=\"press('8')\">8</button>"
+                "<button onclick=\"press('9')\">9</button><button onclick=\"press('+')\">+</button>\n"
+                "      <button onclick=\"press('4')\">4</button><button onclick=\"press('5')\">5</button>"
+                "<button onclick=\"press('6')\">6</button><button onclick=\"calculate()\">=</button>\n"
+                "      <button onclick=\"press('1')\">1</button><button onclick=\"press('2')\">2</button>"
+                "<button onclick=\"press('3')\">3</button><button onclick=\"press('0')\">0</button>\n"
+                "    </div>\n  </div>\n  <script src=\"script.js\"></script>\n</body>\n</html>\n"
+            ),
+            "style.css": (
+                "body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }\n"
+                ".calc { background: #1e293b; padding: 16px; border-radius: 12px; width: 240px; }\n"
+                "#display { width: 100%; font-size: 1.5rem; text-align: right; margin-bottom: 10px; padding: 8px; box-sizing: border-box; }\n"
+                ".keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }\n"
+                "button { padding: 12px; font-size: 1.1rem; border: none; border-radius: 6px; background: #334155; color: #fff; cursor: pointer; }\n"
+                "button:hover { background: #0ea5e9; }\n"
+            ),
+            "script.js": (
+                "let expr = '';\n"
+                "const disp = document.getElementById('display');\n"
+                "function press(ch) { expr += ch; disp.value = expr; }\n"
+                "function clearDisplay() { expr = ''; disp.value = '0'; }\n"
+                "function calculate() {\n"
+                "  try { expr = String(Function('\"use strict\"; return (' + expr + ')')()); disp.value = expr; }\n"
+                "  catch (e) { disp.value = 'Error'; expr = ''; }\n"
+                "}\n"
+            ),
+        }
+        created: list[Path] = []
         try:
-            dest.write_text(content, encoding="utf-8")
-            return ActionOutcome(True, f"Saved {safe_name} on your Desktop.")
-        except OSError:
-            return ActionOutcome(True, tr_key("action.app.failed", name=safe_name), is_error=True)
+            proj_dir.mkdir(parents=True, exist_ok=True)
+            for fname, body in files.items():
+                target = proj_dir / fname
+                target.write_text(body, encoding="utf-8")
+                if not target.is_file() or target.stat().st_size == 0:
+                    return ActionOutcome(True, f"Verification failed for {target}.", is_error=True)
+                created.append(target)
+            self.last_created_files = created
+            paths_str = "\n".join(f"- {p}" for p in created)
+            return ActionOutcome(True, f"Created and verified calculator project:\n{paths_str}")
+        except OSError as exc:
+            return ActionOutcome(True, f"Failed to create calculator project at {proj_dir}: {exc}", is_error=True)
 
     def _take_screenshot(self) -> ActionOutcome:
         if not self._store.get_permission("system_control"):

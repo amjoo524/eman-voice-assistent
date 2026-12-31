@@ -18,6 +18,7 @@ class MessageLatency:
         self.source, self.mode, self.backend, self.model = source, mode, backend, model
         self.stages: dict[str, float] = {"input": self.started}
         self.retries = 0
+        self.wake_detect_ms: int | None = None
         self.timeouts = "connect=10s/read=45s(configurable)"
         self.start_resources = self._resources()
         self._logger = logging.getLogger("eman.gemini_backend")
@@ -47,11 +48,17 @@ class MessageLatency:
                 return "n/a"
             return str(int((self.stages[end] - self.stages[start]) * 1000))
 
+        wake_str = f"{self.wake_detect_ms}ms" if self.wake_detect_ms is not None else "n/a"
         line = (
-            f"latency: input={self.source} voice_eos={elapsed('voice_eos')}ms "
-            f"stt={span('stt_start', 'stt_done')}ms brain_first={elapsed('brain_first')}ms "
-            f"brain_total={span('brain_sent', 'brain_done')}ms reply={elapsed('reply_rendered')}ms "
-            f"tts_first={span('tts_sent', 'tts_first')}ms total={elapsed('done')}ms "
+            f"latency: input={self.source} wake_detect={wake_str} "
+            f"stt_record={span('stt_record_start', 'voice_eos')}ms "
+            f"stt_transcribe={span('stt_start', 'stt_done')}ms "
+            f"brain_first={span('brain_sent', 'brain_first')}ms "
+            f"brain_total={span('brain_sent', 'brain_done')}ms "
+            f"tts_first={span('tts_sent', 'tts_first')}ms "
+            f"tts_play={span('tts_first', 'tts_done')}ms "
+            f"tts_total={span('tts_sent', 'tts_done')}ms "
+            f"reply={elapsed('reply_rendered')}ms total={elapsed('done')}ms "
             f"backend={self.backend} model={self.model} mode={self.mode} retries_app={self.retries} "
             f"retries_sdk=see_log timeouts={self.timeouts} start[{self.start_resources}] end[{self._resources()}]"
         )

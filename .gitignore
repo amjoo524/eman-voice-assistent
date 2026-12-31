@@ -15,3 +15,6 @@ eman_ui/logs/
 eman_ui/knowledge/private/
 eman_ui/knowledge/remembered.md
 eman_ui/tests/audio/
+eman_ui/memory.db
+memory.db
+eman_ui/.venv-kokoro/

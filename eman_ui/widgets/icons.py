@@ -131,6 +131,52 @@ _SVG_PATHS: dict[str, str] = {
         '<line x1="12" y1="5" x2="12" y2="19"/>'
         '<polyline points="19 12 12 19 5 12"/>'
     ),
+    "arrow_up": (
+        '<line x1="12" y1="19" x2="12" y2="5"/>'
+        '<polyline points="5 12 12 5 19 12"/>'
+    ),
+    "plus": '<path d="M5 12h14"/><path d="M12 5v14"/>',
+    "history": (
+        '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>'
+        '<path d="M3 3v5h5"/>'
+        '<path d="M12 7v5l4 2"/>'
+    ),
+    "terminal": (
+        '<polyline points="4 17 10 11 4 5"/>'
+        '<line x1="12" y1="19" x2="20" y2="19"/>'
+    ),
+    "expand": (
+        '<polyline points="15 3 21 3 21 9"/>'
+        '<polyline points="9 21 3 21 3 15"/>'
+        '<line x1="21" y1="3" x2="14" y2="10"/>'
+        '<line x1="3" y1="21" x2="10" y2="14"/>'
+    ),
+    "panel_right": (
+        '<rect width="18" height="18" x="3" y="3" rx="2"/>'
+        '<path d="M15 3v18"/>'
+    ),
+    "bot": (
+        '<path d="M12 8V4H8"/>'
+        '<rect width="16" height="12" x="4" y="8" rx="2"/>'
+        '<path d="M2 14h2"/>'
+        '<path d="M20 14h2"/>'
+        '<path d="M15 13v2"/>'
+        '<path d="M9 13v2"/>'
+    ),
+    "paperclip": (
+        '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57'
+        'A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>'
+    ),
+    "trash": (
+        '<path d="M3 6h18"/>'
+        '<path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>'
+        '<path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>'
+    ),
+    "search": (
+        '<circle cx="11" cy="11" r="8"/>'
+        '<path d="m21 21-4.3-4.3"/>'
+    ),
+    "x": '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
 }
 
 

@@ -196,5 +196,114 @@ class VoiceSTTAccuracyAndConfigTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
 
 
+class VoiceLatencyTelemetryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._app = QApplication.instance() or QApplication([])
+
+    def test_message_latency_summary_reports_exact_stage_spans(self) -> None:
+        from core.latency import MessageLatency
+
+        lat = MessageLatency("wake", "online", "gemini", "gemini-3.6-flash")
+        lat.wake_detect_ms = 210
+        lat.started = 100.0
+        lat.stages.update(
+            {
+                "input": 100.0,
+                "stt_record_start": 100.1,
+                "voice_eos": 102.1,      # 2000ms recording
+                "stt_start": 102.1,
+                "stt_done": 105.1,       # 3000ms transcription
+                "brain_sent": 105.2,
+                "brain_first": 107.2,    # 2000ms TTFB
+                "brain_done": 108.2,     # 3000ms total generation
+                "tts_sent": 108.2,
+                "tts_first": 108.7,      # 500ms TTS TTFB
+                "tts_done": 111.7,       # 3000ms playback, 3500ms total TTS
+                "done": 111.7,
+            }
+        )
+        summary = lat.summary()
+        self.assertIn("wake_detect=210ms", summary)
+        self.assertIn("stt_record=2000ms", summary)
+        self.assertIn("stt_transcribe=3000ms", summary)
+        self.assertIn("brain_first=2000ms", summary)
+        self.assertIn("brain_total=3000ms", summary)
+        self.assertIn("tts_first=500ms", summary)
+        self.assertIn("tts_play=3000ms", summary)
+        self.assertIn("tts_total=3500ms", summary)
+
+    def test_elevenlabs_emits_first_audio_played_on_first_pcm_chunk(self) -> None:
+        from core.elevenlabs_tts import ElevenLabsTTS
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tts = ElevenLabsTTS(Path(tmp))
+            try:
+                events: list[str] = []
+                tts.first_audio_played.connect(lambda: events.append("first_audio"))
+
+                fake_client = MagicMock()
+                fake_client.text_to_speech.convert.return_value = iter([b"", b"\x00\x01\x02\x03", b"\x04\x05"])
+                with (
+                    patch.object(tts, "_get_client", return_value=fake_client),
+                    patch("core.elevenlabs_tts.sd", None),
+                ):
+                    first_ms = tts._stream_once("Hello", "voice1", "eleven_multilingual_v2")
+                    self._app.processEvents()
+
+                self.assertIsNotNone(first_ms)
+                self.assertEqual(events, ["first_audio"])
+            finally:
+                tts.shutdown()
+
+    def test_voice_tts_emits_first_audio_played_when_speaking(self) -> None:
+        from core.voice_tts import VoiceTTS
+
+        fake_engine = MagicMock()
+        fake_pyttsx3 = MagicMock()
+        fake_pyttsx3.init.return_value = fake_engine
+        tts = VoiceTTS()
+        events: list[str] = []
+        tts.first_audio_played.connect(lambda: events.append("first_audio"))
+        tts._is_speaking = True
+
+        with patch("core.voice_tts.pyttsx3", fake_pyttsx3):
+            tts._run_tts("Testing telemetry")
+            self._app.processEvents()
+
+        self.assertEqual(events, ["first_audio"])
+        fake_engine.say.assert_called_once_with("Testing telemetry")
+
+    def test_wake_word_records_timings_without_transcript_or_audio(self) -> None:
+        from core.wake_word import WakeWordService
+
+        hub = MagicMock()
+        hub.is_available = True
+        svc = WakeWordService(audio_hub=hub)
+        svc._running = True
+        svc._paused = False
+        svc._pending_audio = np.full(8000, 0.05, dtype=np.float32)
+        svc._pending_queued_at = 0.0
+        svc._utterance_ready.set()
+
+        fake_seg = MagicMock()
+        fake_seg.text = "Hey Eman"
+        fake_model = MagicMock()
+        fake_model.transcribe.return_value = ([fake_seg], MagicMock())
+        svc.wake_detected.connect(lambda: setattr(svc, "_running", False))
+        svc.command_detected.connect(lambda _cmd: setattr(svc, "_running", False))
+        with (
+            patch("core.wake_word.get_shared_whisper_model", return_value=fake_model),
+            patch("core.wake_word.play_wake_chime"),
+        ):
+            svc._worker_loop()
+
+        self.assertIn("wake_detect_ms", svc.last_timings)
+        self.assertIn("transcribe_ms", svc.last_timings)
+        self.assertTrue(svc.last_timings["matched"])
+        self.assertNotIn("text", svc.last_timings)
+        self.assertNotIn("audio", svc.last_timings)
+
+
 if __name__ == "__main__":
     unittest.main()

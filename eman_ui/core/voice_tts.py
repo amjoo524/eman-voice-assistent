@@ -117,6 +117,7 @@ class VoiceTTS(TTSProvider):
                 engine.setProperty("rate", 172)
                 engine.setProperty("volume", self._volume)
                 self._engine = engine
+            self.first_audio_played.emit()
             engine.say(text)
             engine.runAndWait()
         except Exception:  # noqa: BLE001

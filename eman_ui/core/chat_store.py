@@ -111,12 +111,22 @@ class ChatStore:
         self.save()
         return msg
 
+    def clear(self) -> None:
+        """Clear persisted chat history without affecting memories or notes."""
+        self._messages.clear()
+        self.save()
+
     def recent_context(self, limit: int = 10) -> list[dict[str, str]]:
-        """Return the last `limit` messages formatted for Gemini conversation context."""
+        """Return the last `limit` unique-turn messages formatted for LLM context."""
         ctx: list[dict[str, str]] = []
         for msg in self._messages[-limit:]:
             role = "user" if msg.sender == "user" else "model"
-            ctx.append({"role": role, "text": msg.text})
+            text = msg.text.strip()
+            if not text:
+                continue
+            if ctx and ctx[-1]["role"] == role and ctx[-1]["text"] == text:
+                continue
+            ctx.append({"role": role, "text": text})
         return ctx
 
     def search(self, query: str, limit: int = 50) -> list[ChatMessage]:
